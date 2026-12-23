@@ -165,12 +165,14 @@ $ appie order remove 1234567 371880
 Removed 371880 from order 1234567
 ```
 
-### `koopjes <postcode>`
+### `koopje`
+
+#### `koopje list --postcode CODE`
 
 Show last-chance bargains (laatste kans koopjes) at the nearest AH store. These are products nearing their best-before date with markdown pricing.
 
 ```
-$ appie koopjes 3521GZ
+$ appie koopje list --postcode 3521GZ
 Vondellaan 200, Utrecht
 
   AH Krulslamelange                   100 g   1.39 → 0.83  -40%  ×1  2026-03-08

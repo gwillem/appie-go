@@ -25,7 +25,7 @@ var globalOpts struct {
 	Receipt  receiptCommand      `command:"receipt" description:"Show and download receipts"`
 	Order    orderCommand        `command:"order" description:"Show and change orders"`
 	Shoplist shoppingListCommand `command:"shoplist" description:"Show and change shopping lists"`
-	Koopjes  koopjesCommand      `command:"koopjes" description:"Show last-chance bargains at a store"`
+	Koopje   koopjeCommand       `command:"koopje" description:"Show last-chance bargains at a store"`
 	Update   updateCommand       `command:"update" description:"Update appie to the latest version"`
 }
 

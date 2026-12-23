@@ -66,7 +66,7 @@ func (c *Client) GetShoppingLists(ctx context.Context) ([]ShoppingList, error)
 func (c *Client) GetShoppingList(ctx context.Context) (*ShoppingList, error)
 func (c *Client) AddToShoppingList(ctx context.Context, items []ListItem) error
 func (c *Client) RemoveFromShoppingList(ctx context.Context, itemID string) error
-func (c *Client) ShoppingListToOrder(ctx context.Context) error
+func (c *Client) FavoriteListToOrder(ctx context.Context, listID string) error
 
 // member.go
 func (c *Client) GetMember(ctx context.Context) (*Member, error)

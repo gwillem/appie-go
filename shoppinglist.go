@@ -94,8 +94,9 @@ func (c *Client) GetShoppingListItems(ctx context.Context, listID string) ([]Lis
 		return nil, fmt.Errorf("get shopping list items failed: %w", err)
 	}
 
-	if len(arrResult.FavoriteListV2) == 0 {
-		return nil, fmt.Errorf("list %s not found", listID)
+	// Check the ID: callers delete and order based on these items.
+	if len(arrResult.FavoriteListV2) == 0 || !strings.EqualFold(arrResult.FavoriteListV2[0].ID, listID) {
+		return nil, fmt.Errorf("list %q not found", listID)
 	}
 
 	raw := arrResult.FavoriteListV2[0].Items
@@ -109,26 +110,6 @@ func (c *Client) GetShoppingListItems(ctx context.Context, listID string) ([]Lis
 	}
 
 	return items, nil
-}
-
-// getShoppingList retrieves the first (default) favorite list with its items populated.
-func (c *Client) getShoppingList(ctx context.Context) (*ShoppingList, error) {
-	lists, err := c.GetShoppingLists(ctx, 0)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(lists) == 0 {
-		return nil, fmt.Errorf("no shopping lists found")
-	}
-
-	items, err := c.GetShoppingListItems(ctx, lists[0].ID)
-	if err != nil {
-		return nil, err
-	}
-	lists[0].Items = items
-
-	return &lists[0], nil
 }
 
 // AddToShoppingList adds products to the main shopping list (v2).
@@ -247,6 +228,11 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 		return fmt.Errorf("none of the specified products found in list")
 	}
 
+	return c.deleteFavoriteListItems(ctx, listID, itemIDs)
+}
+
+// deleteFavoriteListItems removes items from a favorite list by item ID.
+func (c *Client) deleteFavoriteListItems(ctx context.Context, listID string, itemIDs []string) error {
 	const mutation = `mutation DeleteProductsFromFavoriteList($favoriteListId: String!, $itemIds: [String!]!) {
   favoriteListProductsDeleteV2(id: $favoriteListId, itemIds: $itemIds) {
     status
@@ -277,42 +263,37 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 	return nil
 }
 
-// ClearShoppingList removes all product items from the first favorite list returned
-// by GetShoppingLists. Free-text items (without ProductID) are kept. It does not touch
-// the main shopping list that AddToShoppingList writes to.
-func (c *Client) ClearShoppingList(ctx context.Context) error {
-	list, err := c.getShoppingList(ctx)
+// ClearFavoriteList removes all items from a named favorite list.
+// Use GetShoppingLists to get list IDs.
+func (c *Client) ClearFavoriteList(ctx context.Context, listID string) error {
+	items, err := c.GetShoppingListItems(ctx, listID)
 	if err != nil {
 		return err
 	}
-
-	var productIDs []int
-	for _, item := range list.Items {
-		if item.ProductID > 0 {
-			productIDs = append(productIDs, item.ProductID)
-		}
-	}
-
-	if len(productIDs) == 0 {
+	if len(items) == 0 {
 		return nil
 	}
 
-	return c.RemoveFromFavoriteList(ctx, list.ID, productIDs)
+	itemIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		itemIDs = append(itemIDs, item.ID)
+	}
+
+	return c.deleteFavoriteListItems(ctx, listID, itemIDs)
 }
 
-// ShoppingListToOrder passes all product items from the first favorite list returned by
-// GetShoppingLists to AddToOrder. Free-text items (without ProductID) are skipped. It does
-// not read the main shopping list that AddToShoppingList writes to. For products already
-// in the order, the list quantity replaces the order quantity.
-func (c *Client) ShoppingListToOrder(ctx context.Context) error {
-	list, err := c.getShoppingList(ctx)
+// FavoriteListToOrder adds all products from a named favorite list to the order.
+// Items without a ProductID are skipped. For products already in the order, the
+// list quantity replaces the order quantity. Use GetShoppingLists to get list IDs.
+func (c *Client) FavoriteListToOrder(ctx context.Context, listID string) error {
+	items, err := c.GetShoppingListItems(ctx, listID)
 	if err != nil {
 		return err
 	}
 
 	var orderItems []OrderItem
-	for _, item := range list.Items {
-		if !item.Checked && item.ProductID > 0 {
+	for _, item := range items {
+		if item.ProductID > 0 {
 			orderItems = append(orderItems, OrderItem{
 				ProductID: item.ProductID,
 				Quantity:  item.Quantity,

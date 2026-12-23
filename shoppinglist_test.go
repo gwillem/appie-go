@@ -3,8 +3,11 @@ package appie
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +108,104 @@ func TestGetShoppingLists(t *testing.T) {
 	}
 	if lists[1].ID != "def-456" {
 		t.Errorf("got ID %q, want %q", lists[1].ID, "def-456")
+	}
+}
+
+// favoriteListServer serves one favorite list and records delete and order requests.
+func favoriteListServer(t *testing.T, items string, deleted *[]string, ordered *map[int]int) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mobile-services/order/v1/items" {
+			var req struct {
+				Items []struct {
+					ProductID int `json:"productId"`
+					Quantity  int `json:"quantity"`
+				} `json:"items"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			*ordered = map[int]int{}
+			for _, item := range req.Items {
+				(*ordered)[item.ProductID] = item.Quantity
+			}
+			return
+		}
+
+		var req struct {
+			Query     string `json:"query"`
+			Variables struct {
+				ListID  string   `json:"favoriteListId"`
+				ItemIDs []string `json:"itemIds"`
+			} `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		data := `{"favoriteListV2": [{"id": "list-b", "items": ` + items + `}]}`
+		if strings.Contains(req.Query, "favoriteListProductsDeleteV2") {
+			if req.Variables.ListID != "LIST-B" {
+				t.Errorf("deleted from list %q, want LIST-B", req.Variables.ListID)
+			}
+			*deleted = req.Variables.ItemIDs
+			data = `{"favoriteListProductsDeleteV2": {"status": "SUCCESS"}}`
+		}
+		if err := json.NewEncoder(w).Encode(graphQLResponse[json.RawMessage]{Data: json.RawMessage(data)}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return New(WithBaseURL(srv.URL))
+}
+
+const testListItems = `[
+	{"id": "item-1", "productId": 123, "quantity": 2},
+	{"id": "item-2", "productId": 0, "quantity": 1}
+]`
+
+func TestClearFavoriteList(t *testing.T) {
+	var deleted []string
+	client := favoriteListServer(t, testListItems, &deleted, nil)
+	if err := client.ClearFavoriteList(context.Background(), "list-b"); err != nil {
+		t.Fatal(err)
+	}
+	// Items without a product ID must be removed too.
+	if want := []string{"item-1", "item-2"}; !slices.Equal(deleted, want) {
+		t.Errorf("deleted %v, want %v", deleted, want)
+	}
+}
+
+func TestClearFavoriteListEmpty(t *testing.T) {
+	var deleted []string
+	client := favoriteListServer(t, `[]`, &deleted, nil)
+	if err := client.ClearFavoriteList(context.Background(), "list-b"); err != nil {
+		t.Fatal(err)
+	}
+	if deleted != nil {
+		t.Errorf("sent delete for empty list: %v", deleted)
+	}
+}
+
+func TestClearFavoriteListWrongList(t *testing.T) {
+	var deleted []string
+	client := favoriteListServer(t, testListItems, &deleted, nil)
+	for _, id := range []string{"", "list-a"} {
+		if err := client.ClearFavoriteList(context.Background(), id); err == nil {
+			t.Errorf("list %q: want error when the API returns another list", id)
+		}
+	}
+	if deleted != nil {
+		t.Errorf("deleted %v from another list", deleted)
+	}
+}
+
+func TestFavoriteListToOrder(t *testing.T) {
+	var ordered map[int]int
+	client := favoriteListServer(t, testListItems, nil, &ordered)
+	if err := client.FavoriteListToOrder(context.Background(), "list-b"); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int]int{123: 2}; !maps.Equal(ordered, want) {
+		t.Errorf("ordered %v, want %v", ordered, want)
 	}
 }

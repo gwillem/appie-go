@@ -36,3 +36,19 @@ func TestFindList(t *testing.T) {
 		}
 	})
 }
+
+func TestHasFulfillmentDetail(t *testing.T) {
+	if !hasFulfillmentDetail(nil) {
+		t.Error("order that is not open: want fulfillment detail")
+	}
+	for status, want := range map[string]bool{
+		"SUBMITTED":                   false,
+		"REOPENED":                    false,
+		"CONFIRMED":                   false,
+		"SUBMITTED_WITH_SHORTREC_ETA": true,
+	} {
+		if got := hasFulfillmentDetail(&appie.Fulfillment{Status: status}); got != want {
+			t.Errorf("%s: got %v, want %v", status, got, want)
+		}
+	}
+}

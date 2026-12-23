@@ -37,7 +37,9 @@ func WithStatus(s FulfillmentStatus) FulfillmentOption {
 	return func(q *fulfillmentQuery) { q.status = s }
 }
 
-// WithSize limits the number of fulfillments returned (0 uses the API default).
+// WithSize limits the number of fulfillments requested (0 uses the API default).
+// With a granular status such as FulfillmentDelivered, the limit applies before
+// filtering, so fewer results may be returned.
 func WithSize(n int) FulfillmentOption {
 	return func(q *fulfillmentQuery) { q.size = n }
 }
@@ -53,6 +55,7 @@ const fetchFulfillmentsQuery = `query FetchOrderFulfillments($status: Fulfillmen
 
 fragment OrderFulfillment on Fulfillment {
   orderId
+  shoppingType
   transactionCompleted
   modifiable
   delivery {
@@ -60,10 +63,19 @@ fragment OrderFulfillment on Fulfillment {
     method
     slot {
       date
+      dateDisplay
+      timeDisplay
       startTime
       endTime
     }
-    homeShopCenterId
+    address {
+      street
+      houseNumber
+      houseNumberExtra
+      city
+      postalCode
+      countryCode
+    }
     status
   }
   reopenable
@@ -157,26 +169,20 @@ type fulfillmentsGQLResponse struct {
 }
 
 type fulfillmentGQLResult struct {
-	OrderID              int  `json:"orderId"`
-	TransactionCompleted bool `json:"transactionCompleted"`
-	Modifiable           bool `json:"modifiable"`
-	Reopenable           bool `json:"reopenable"`
-	IsSubscriptionOrder  bool `json:"isSubscriptionOrder"`
+	ShoppingType         string `json:"shoppingType"`
+	OrderID              int    `json:"orderId"`
+	TransactionCompleted bool   `json:"transactionCompleted"`
+	Modifiable           bool   `json:"modifiable"`
+	Reopenable           bool   `json:"reopenable"`
+	IsSubscriptionOrder  bool   `json:"isSubscriptionOrder"`
 	TotalPrice           struct {
 		TotalPrice struct {
 			Amount float64 `json:"amount"`
 		} `json:"totalPrice"`
 	} `json:"totalPrice"`
 	Delivery struct {
-		DeliveryMessage  string `json:"deliveryMessage"`
-		Method           string `json:"method"`
-		HomeShopCenterID int    `json:"homeShopCenterId"`
-		Status           string `json:"status"`
-		Slot             struct {
-			Date      string `json:"date"`
-			StartTime string `json:"startTime"`
-			EndTime   string `json:"endTime"`
-		} `json:"slot"`
+		FulfillmentDelivery
+		DeliveryMessage string `json:"deliveryMessage"`
 	} `json:"delivery"`
 }
 
@@ -273,25 +279,21 @@ func (c *Client) GetFulfillments(ctx context.Context, opts ...FulfillmentOption)
 	results := resp.OrderFulfillments.Result
 	fulfillments := make([]Fulfillment, 0, len(results))
 	for _, r := range results {
+		// The API only filters on OPEN/CLOSED, so apply a granular status here.
+		if string(q.status) != gqlStatus && r.Delivery.Status != string(q.status) {
+			continue
+		}
 		fulfillments = append(fulfillments, Fulfillment{
-			OrderID:             r.OrderID,
-			Status:              r.Delivery.Status,
-			ShoppingType:        r.Delivery.Method,
-			TotalPrice:          r.TotalPrice.TotalPrice.Amount,
+			OrderID:              r.OrderID,
+			Status:               r.Delivery.Status,
+			ShoppingType:         r.ShoppingType,
+			TotalPrice:           r.TotalPrice.TotalPrice.Amount,
 			TransactionCompleted: r.TransactionCompleted,
-			Modifiable:          r.Modifiable,
-			Reopenable:          r.Reopenable,
-			IsSubscriptionOrder: r.IsSubscriptionOrder,
-			DeliveryMessage:     r.Delivery.DeliveryMessage,
-			Delivery: FulfillmentDelivery{
-				Status: r.Delivery.Status,
-				Method: r.Delivery.Method,
-				Slot: DeliverySlot{
-					Date:      r.Delivery.Slot.Date,
-					StartTime: r.Delivery.Slot.StartTime,
-					EndTime:   r.Delivery.Slot.EndTime,
-				},
-			},
+			Modifiable:           r.Modifiable,
+			Reopenable:           r.Reopenable,
+			IsSubscriptionOrder:  r.IsSubscriptionOrder,
+			DeliveryMessage:      r.Delivery.DeliveryMessage,
+			Delivery:             r.Delivery.FulfillmentDelivery,
 		})
 	}
 	return fulfillments, nil
@@ -310,6 +312,9 @@ func (c *Client) GetFulfillmentDetail(ctx context.Context, orderID int) (*Fulfil
 	}
 
 	r := resp.OrderFulfillment
+	if r.OrderID == 0 { // the API returns null for an unknown order
+		return nil, fmt.Errorf("order %d not found", orderID)
+	}
 	detail := &FulfillmentDetail{
 		OrderID:         r.OrderID,
 		ClosingDateTime: r.ClosingDateTime,

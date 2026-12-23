@@ -38,11 +38,10 @@ func (cmd *orderCommand) Execute(args []string) error {
 		return nil
 	}
 
-	printFulfillmentList(fulfillments)
-	return nil
+	return printFulfillmentList(fulfillments)
 }
 
-func printFulfillmentList(fulfillments []appie.Fulfillment) {
+func printFulfillmentList(fulfillments []appie.Fulfillment) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintf(w, "\t%s\t%s\t%s\t%s\t\n", "Order", "Status", "Delivery", "Total")
 	for _, f := range fulfillments {
@@ -52,7 +51,7 @@ func printFulfillmentList(fulfillments []appie.Fulfillment) {
 		}
 		fmt.Fprintf(w, "\t%d\t%s\t%s\t%.2f\t\n", f.OrderID, f.Status, delivery, f.TotalPrice)
 	}
-	w.Flush()
+	return w.Flush()
 }
 
 // formatNLDate formats an ISO date (2006-01-02) as Dutch long form: "dinsdag 15 april 2025".
@@ -62,8 +61,10 @@ func formatNLDate(iso string) string {
 		return iso
 	}
 	days := [...]string{"zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"}
-	months := [...]string{"", "januari", "februari", "maart", "april", "mei", "juni",
-		"juli", "augustus", "september", "oktober", "november", "december"}
+	months := [...]string{
+		"", "januari", "februari", "maart", "april", "mei", "juni",
+		"juli", "augustus", "september", "oktober", "november", "december",
+	}
 	return fmt.Sprintf("%s %d %s %d", days[t.Weekday()], t.Day(), months[t.Month()], t.Year())
 }
 
@@ -193,8 +194,7 @@ func (cmd *orderListCommand) Execute(args []string) error {
 			fmt.Println("No orders found")
 			return nil
 		}
-		printFulfillmentList(all)
-		return nil
+		return printFulfillmentList(all)
 	}
 
 	var opts []appie.FulfillmentOption
@@ -213,8 +213,7 @@ func (cmd *orderListCommand) Execute(args []string) error {
 		fmt.Println(emptyMsg)
 		return nil
 	}
-	printFulfillmentList(fulfillments)
-	return nil
+	return printFulfillmentList(fulfillments)
 }
 
 // show subcommand
@@ -231,26 +230,29 @@ func (cmd *orderShowCommand) Execute(args []string) error {
 		return err
 	}
 
-	// Try the GraphQL detail path first (works for DELIVERED/CANCELLED orders).
-	// SUBMITTED orders are not yet finalized, so GetFulfillmentDetail fails for
-	// them; in that case fall back to the REST order-detail endpoint.
+	fulfillments, err := client.GetFulfillments(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get orders: %w", err)
+	}
+
+	f := findFulfillment(fulfillments, strconv.Itoa(cmd.Args.OrderID))
+	if !hasFulfillmentDetail(f) {
+		return showOrderViaREST(ctx, client, f, cmd.Args.OrderID)
+	}
+
 	detail, err := client.GetFulfillmentDetail(ctx, cmd.Args.OrderID)
-	if err == nil {
-		printFulfillmentDetail(detail)
-		return nil
+	if err != nil {
+		return fmt.Errorf("failed to get order details: %w", err)
 	}
+	return printFulfillmentDetail(detail)
+}
 
-	openFulfillments, ferr := client.GetFulfillments(ctx)
-	if ferr != nil {
-		return fmt.Errorf("failed to get orders: %w", ferr)
-	}
-
-	found := findFulfillment(openFulfillments, strconv.Itoa(cmd.Args.OrderID))
-	if found != nil && found.Status == string(appie.FulfillmentSubmitted) {
-		return showOrderViaREST(ctx, client, found, cmd.Args.OrderID)
-	}
-
-	return fmt.Errorf("failed to get order detail: %w", err)
+// hasFulfillmentDetail reports whether AH serves the order through the GraphQL
+// fulfillment detail. AH splits this by status: for orders that can still change
+// (SUBMITTED, REOPENED) we use the REST order details. f is
+// the open fulfillment, or nil if the order is not open.
+func hasFulfillmentDetail(f *appie.Fulfillment) bool {
+	return f == nil || f.Status == string(appie.FulfillmentSubmittedWithETA)
 }
 
 func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfillment, orderID int) error {
@@ -268,7 +270,7 @@ func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfil
 	return printOrder(order, f)
 }
 
-func printFulfillmentDetail(detail *appie.FulfillmentDetail) {
+func printFulfillmentDetail(detail *appie.FulfillmentDetail) error {
 	fmt.Printf("Order %d", detail.OrderID)
 	if detail.ClosingDateTime != "" {
 		fmt.Printf("  (closed %s)", detail.ClosingDateTime)
@@ -301,7 +303,7 @@ func printFulfillmentDetail(detail *appie.FulfillmentDetail) {
 
 	if len(detail.OrderLines) == 0 {
 		fmt.Println("No items")
-		return
+		return nil
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
@@ -327,7 +329,7 @@ func printFulfillmentDetail(detail *appie.FulfillmentDetail) {
 
 	fmt.Fprintf(w, "\t\t\t\t──────\n")
 	fmt.Fprintf(w, "\t\t\t%d items\t%6.2f\n", len(detail.OrderLines), total)
-	w.Flush()
+	return w.Flush()
 }
 
 // add subcommand

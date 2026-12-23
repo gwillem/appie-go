@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -130,7 +132,7 @@ func TestGetFulfillments(t *testing.T) {
 
 func TestGetFulfillmentsStatusMapping(t *testing.T) {
 	cases := []struct {
-		status      FulfillmentStatus
+		status        FulfillmentStatus
 		wantGQLStatus string
 	}{
 		{FulfillmentSubmitted, "OPEN"},
@@ -339,5 +341,81 @@ func TestGetFulfillmentDetail(t *testing.T) {
 	}
 	if ol3.AllocatedQuantity != 2 {
 		t.Errorf("line 2: got AllocatedQuantity %d, want 2", ol3.AllocatedQuantity)
+	}
+}
+
+func TestGetFulfillmentsFiltersAndKeepsDeliveryFields(t *testing.T) {
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req graphQLRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		query = req.Query
+		if err := json.NewEncoder(w).Encode(graphQLResponse[json.RawMessage]{Data: json.RawMessage(`{
+			"orderFulfillments": {"result": [
+				{"orderId": 1, "shoppingType": "DELIVERY", "delivery": {
+					"status": "DELIVERED", "method": "HOME_DELIVERY", "deliveryMessage": "Bezorgd",
+					"slot": {"date": "2025-04-15", "dateDisplay": "dinsdag 15 april", "timeDisplay": "18:00 - 20:00"},
+					"address": {"street": "Keizersgracht", "houseNumber": 42, "city": "Amsterdam"}}},
+				{"orderId": 2, "delivery": {"status": "CANCELLED"}}
+			]}
+		}`)}); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+	client := New(WithBaseURL(srv.URL))
+
+	for status, want := range map[FulfillmentStatus][]int{
+		FulfillmentDelivered: {1},
+		FulfillmentCancelled: {2},
+		FulfillmentClosed:    {1, 2},
+	} {
+		got, err := client.GetFulfillments(context.Background(), WithStatus(status))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int
+		for _, f := range got {
+			ids = append(ids, f.OrderID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("%s: got orders %v, want %v", status, ids, want)
+		}
+	}
+
+	got, err := client.GetFulfillments(context.Background(), WithStatus(FulfillmentClosed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := got[0]
+	if f.ShoppingType != "DELIVERY" || f.DeliveryMessage != "Bezorgd" {
+		t.Errorf("got ShoppingType %q, DeliveryMessage %q", f.ShoppingType, f.DeliveryMessage)
+	}
+	if f.Delivery.Slot.DateDisplay != "dinsdag 15 april" || f.Delivery.Slot.TimeDisplay != "18:00 - 20:00" {
+		t.Errorf("display slot not populated: %+v", f.Delivery.Slot)
+	}
+	if f.Delivery.Address.City != "Amsterdam" || f.Delivery.Address.HouseNumber != 42 {
+		t.Errorf("address not populated: %+v", f.Delivery.Address)
+	}
+	for _, field := range []string{"shoppingType", "dateDisplay", "timeDisplay", "address"} {
+		if !strings.Contains(query, field) {
+			t.Errorf("query does not request %s", field)
+		}
+	}
+}
+
+func TestGetFulfillmentDetailNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, err := w.Write([]byte(`{"data": {"orderFulfillment": null}}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+
+	client := New(WithBaseURL(srv.URL))
+	if detail, err := client.GetFulfillmentDetail(context.Background(), 1); err == nil {
+		t.Errorf("got %+v, want error for unknown order", detail)
 	}
 }

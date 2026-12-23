@@ -12,21 +12,22 @@ var (
 	ErrNotAuthenticated = errors.New("not authenticated")
 )
 
-// statusError adds the kind of failure to an API error without changing its text.
+// statusError is an error response with its HTTP status.
 type statusError struct {
 	error
-	kind error
+	status int
 }
 
-func (e *statusError) Unwrap() []error { return []error{e.error, e.kind} }
+func (e *statusError) Unwrap() error { return e.error }
 
-// withStatus marks err with the error kind of an HTTP status, if it has one.
-func withStatus(status int, err error) error {
-	switch status {
-	case http.StatusUnauthorized:
-		return &statusError{err, ErrNotAuthenticated}
-	case http.StatusNotFound:
-		return &statusError{err, ErrNotFound}
-	}
-	return err
+// Is matches ErrNotAuthenticated. A 404 is not ErrNotFound here, because AH also
+// returns it for endpoints that it has removed. See isStatus.
+func (e *statusError) Is(target error) bool {
+	return target == ErrNotAuthenticated && e.status == http.StatusUnauthorized
+}
+
+// isStatus reports whether err is an error response with the HTTP status.
+func isStatus(err error, status int) bool {
+	e, ok := errors.AsType[*statusError](err)
+	return ok && e.status == status
 }

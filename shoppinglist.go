@@ -225,7 +225,7 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 	}
 
 	if len(itemIDs) == 0 {
-		return fmt.Errorf("none of the specified products found in list")
+		return fmt.Errorf("product %w in list %q", ErrNotFound, listID)
 	}
 
 	return c.deleteFavoriteListItems(ctx, listID, itemIDs)

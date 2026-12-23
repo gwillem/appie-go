@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -235,6 +239,304 @@ func TestNoAutoRefreshForAuthEndpoints(t *testing.T) {
 	}
 	if client.accessToken != "new-access" {
 		t.Errorf("expected 'new-access', got '%s'", client.accessToken)
+	}
+}
+
+func TestConcurrentRefreshUsesRotatedTokenOnce(t *testing.T) {
+	var refreshCount int
+	var refreshMu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/mobile-auth/v1/auth/token/refresh":
+			refreshMu.Lock()
+			refreshCount++
+			n := refreshCount
+			refreshMu.Unlock()
+
+			var body struct {
+				RefreshToken string `json:"refreshToken"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+
+			if n > 1 && body.RefreshToken != "refresh-v2" {
+				http.Error(w, "refresh token already rotated", http.StatusUnauthorized)
+				return
+			}
+
+			nextRefresh := "refresh-v2"
+			if n > 1 {
+				nextRefresh = "refresh-v3"
+			}
+			if err := json.NewEncoder(w).Encode(token{
+				AccessToken:  fmt.Sprintf("access-v%d", n+1),
+				RefreshToken: nextRefresh,
+				ExpiresIn:    86400,
+			}); err != nil {
+				t.Error(err)
+			}
+		case "/test-endpoint":
+			if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+				t.Error(err)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	client := New(WithBaseURL(srv.URL), WithTokens("expired-access", "refresh-v1"))
+	client.mu.Lock()
+	client.expiresAt = time.Now().Add(-1 * time.Hour)
+	client.mu.Unlock()
+
+	ctx := context.Background()
+	const workers = 8
+	errCh := make(chan error, workers)
+	for range workers {
+		go func() {
+			var result map[string]string
+			errCh <- client.DoRequest(ctx, http.MethodGet, "/test-endpoint", nil, &result)
+		}()
+	}
+
+	for range workers {
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	refreshMu.Lock()
+	got := refreshCount
+	refreshMu.Unlock()
+
+	if got != 1 {
+		t.Errorf("expected exactly one refresh call, got %d", got)
+	}
+	if client.refreshToken != "refresh-v2" {
+		t.Errorf("expected rotated refresh token refresh-v2, got %q", client.refreshToken)
+	}
+	if client.accessToken != "access-v2" {
+		t.Errorf("expected access token access-v2, got %q", client.accessToken)
+	}
+}
+
+// expiredClient returns a client with an expired token whose refresh requests are
+// handled by refresh; every other request succeeds.
+func expiredClient(t *testing.T, refresh http.HandlerFunc) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mobile-auth/v1/auth/token/refresh" {
+			refresh(w, r)
+			return
+		}
+		if _, err := w.Write([]byte(`{}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := New(WithBaseURL(srv.URL), WithTokens("expired-access", "refresh-v1"))
+	client.expiresAt = time.Now().Add(-time.Hour)
+	return client
+}
+
+func TestRefreshWaitHonorsContext(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	client := expiredClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+
+	first := make(chan error, 1)
+	go func() { first <- client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil) }()
+	<-started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	second := make(chan error, 1)
+	go func() { second <- client.DoRequest(ctx, http.MethodGet, "/test", nil, nil) }()
+
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Error("want deadline error while the refresh is stalled")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("request ignored its deadline while waiting for the refresh")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFailedRefreshIsShared(t *testing.T) {
+	var refreshes atomic.Int32
+	client := expiredClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		refreshes.Add(1)
+		time.Sleep(200 * time.Millisecond) // let the other requests start waiting
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := refreshes.Load(); got != 1 {
+		t.Errorf("got %d refresh attempts, want 1 shared attempt", got)
+	}
+}
+
+// TestRefreshHelperProcess is run as a separate process by TestRefreshAcrossProcesses.
+func TestRefreshHelperProcess(t *testing.T) {
+	baseURL := os.Getenv("APPIE_TEST_REFRESH_URL")
+	if baseURL == "" {
+		t.Skip("only runs as a helper process")
+	}
+	client, err := NewWithConfig(os.Getenv("APPIE_TEST_REFRESH_CONFIG"), WithBaseURL(baseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DoRequest(context.Background(), http.MethodGet, "/loaded", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefreshAcrossProcesses(t *testing.T) {
+	const workers = 4
+	var refreshes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mobile-auth/v1/auth/token/refresh" {
+			refreshes.Add(1)
+			time.Sleep(500 * time.Millisecond) // let the other processes load the expired token
+			if err := json.NewEncoder(w).Encode(token{AccessToken: "access-v2", RefreshToken: "refresh-v2", ExpiresIn: 3600}); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer access-v2" {
+			t.Errorf("request sent with %q, want the refreshed token", got)
+		}
+		if _, err := w.Write([]byte(`{}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	seed := New(WithConfigPath(path), WithTokens("access-v1", "refresh-v1"))
+	seed.expiresAt = time.Now().Add(-time.Hour)
+	if err := seed.saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRefreshHelperProcess$")
+			cmd.Env = append(os.Environ(), "APPIE_TEST_REFRESH_URL="+srv.URL, "APPIE_TEST_REFRESH_CONFIG="+path)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("helper process: %v\n%s", err, out)
+			}
+		})
+	}
+	wg.Wait()
+
+	if got := refreshes.Load(); got != 1 {
+		t.Errorf("got %d refreshes from %d processes, want 1", got, workers)
+	}
+	saved, err := NewWithConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.refreshToken != "refresh-v2" {
+		t.Errorf("saved refresh token %q, want refresh-v2", saved.refreshToken)
+	}
+}
+
+func TestSaveConfigKeepsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := New(WithConfigPath(path), WithTokens("access", "refresh")).saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new file would change the owner when appie runs as another user, e.g. with sudo.
+	if !os.SameFile(before, after) {
+		t.Error("saveConfig replaced the config file instead of updating it")
+	}
+}
+
+func TestLoadConfigDuringSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil { // truncated, as during a save
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		if err := New(WithConfigPath(path), WithTokens("access", "refresh")).saveConfig(); err != nil {
+			t.Error(err)
+		}
+	}()
+	client, err := NewWithConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.accessToken != "access" {
+		t.Errorf("got access token %q, want access", client.accessToken)
+	}
+}
+
+func TestRefreshLockResolvesSymlinks(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target.json"), filepath.Join(dir, "config.json")
+	if err := os.WriteFile(target, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	if a, b := lockPath(link), lockPath(target); a != b {
+		t.Errorf("symlink locks %q, target locks %q", a, b)
+	}
+}
+
+func TestLogoutDuringRefresh(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	client := expiredClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		if err := json.NewEncoder(w).Encode(token{AccessToken: "access-v2", RefreshToken: "refresh-v2", ExpiresIn: 3600}); err != nil {
+			t.Error(err)
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil) }()
+	<-started
+	client.Logout()
+	close(release)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	if client.IsAuthenticated() {
+		t.Error("refresh logged the client in again after Logout")
 	}
 }
 

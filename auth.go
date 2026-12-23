@@ -58,12 +58,15 @@ func (c *Client) refreshAccessToken(ctx context.Context) error {
 	}
 
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.refreshToken != rt {
+		return fmt.Errorf("tokens changed during refresh") // e.g. by Logout
+	}
 	c.accessToken = tok.AccessToken
 	c.refreshToken = tok.RefreshToken
 	if tok.ExpiresIn > 0 {
 		c.expiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)
 	}
-	c.mu.Unlock()
 
 	return nil
 }

@@ -32,7 +32,9 @@ appie <noun> remove <id> <product-id>      Remove a product from an order or lis
 
 Open browser for AH OAuth login.
 
-### `search <query>`
+### `product`
+
+#### `product search <query>`
 
 Search products by name. Results sorted by price (low to high). Use product IDs with `order add` or `shoplist add`.
 
@@ -42,7 +44,7 @@ Search products by name. Results sorted by price (low to high). Use product IDs 
 ```
 
 ```
-$ appie search "pindakaas"
+$ appie product search "pindakaas"
   192450  AH Biologisch pindakaas          350 g  €2.89
   371880  AH Pindakaas naturel             600 g  €3.59
   204835  Calvé Pindakaas                  650 g  €4.49

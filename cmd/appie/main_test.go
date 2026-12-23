@@ -49,12 +49,16 @@ func TestRunCommandLine(t *testing.T) {
 		{"koopje list 3521GZ --postcode 3521GZ", 1, "", `unexpected argument "3521GZ"`},
 		{"koopje list", 1, "", "--postcode"},
 
+		{"search kaas", 1, "", "Unknown command `search'"},
+		{"product search oude kaas", 1, "", `unexpected argument "kaas"`},
+
 		// Valid commands reach their handler.
 		{"order list -n 3", 1, "", notRun},
 		{"order list --limit 3", 1, "", notRun},
 		{"receipt list --limit 3", 1, "", notRun},
 		{"receipt download x", 1, "", notRun},
 		{"koopje list --postcode 3521GZ", 1, "", notRun},
+		{"product search kaas", 1, "", notRun},
 		{"shoplist list", 1, "", notRun},
 		{"shoplist show a", 1, "", notRun},
 		{"shoplist remove a 1", 1, "", notRun},

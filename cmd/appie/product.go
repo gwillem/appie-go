@@ -10,7 +10,11 @@ import (
 	appie "github.com/gwillem/appie-go"
 )
 
-type searchCommand struct {
+type productCommand struct {
+	Search productSearchCommand `command:"search" description:"Search for products"`
+}
+
+type productSearchCommand struct {
 	Args struct {
 		Query string `positional-arg-name:"query" required:"true"`
 	} `positional-args:"yes"`
@@ -18,7 +22,7 @@ type searchCommand struct {
 	Bonus bool `long:"bonus" description:"Only show products on bonus/promotion"`
 }
 
-func (cmd *searchCommand) Execute(args []string) error {
+func (cmd *productSearchCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err

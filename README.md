@@ -125,8 +125,8 @@ Usage:
 appie login
 
 # Search products
-appie search "pindakaas"
-appie search --bonus "kaas"           # only bonus products
+appie product search "pindakaas"
+appie product search --bonus "kaas"   # only bonus products
 
 # Last-chance bargains (laatste kans koopjes)
 appie koopje list --postcode 3521GZ   # by postal code

@@ -21,7 +21,7 @@ var globalOpts struct {
 	Site    string `long:"site" env:"APPIE_SITE" choice:"nl" choice:"be" description:"Albert Heijn site (default: saved at login, else nl)"`
 
 	Login    loginCommand        `command:"login" description:"Login to Albert Heijn"`
-	Search   searchCommand       `command:"search" description:"Search for products"`
+	Product  productCommand      `command:"product" description:"Search for products"`
 	Receipt  receiptCommand      `command:"receipt" description:"Show and download receipts"`
 	Order    orderCommand        `command:"order" description:"Show and change orders"`
 	Shoplist shoppingListCommand `command:"shoplist" description:"Show and change shopping lists"`

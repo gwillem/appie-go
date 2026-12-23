@@ -25,7 +25,7 @@ appie <noun> remove <id> <product-id>      Remove a product from an order or lis
 - IDs must be specified in full (order IDs are integers, list IDs are UUIDs).
 - `<product>` can be a numeric product ID or a search term (resolved to a single match).
 - Unexpected arguments are an error.
-- Commands that read data (`list`, `show`, `search`) take `--json`. It prints a JSON array for `list` and `search` and one object for `show`, with the field names of the Go types in `types.go` and `koopjes.go`. An empty result is `[]`.
+- Commands that read data (`list`, `show`, `search`) take `--json`. It prints a JSON array for `list` and `search` and one object for `show`, with the field names of the Go types in `types.go` and `koopjes.go`. An empty result is `[]`. `order show` leaves out `cancellable`, `discount` and `totalPrice` when AH does not return them, and `allocatedQuantity` only has a meaning for delivered orders.
 
 ```
 $ appie order list --json | jq -r '.[] | [.orderId, .delivery.slot.date] | @tsv'

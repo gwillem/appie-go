@@ -37,6 +37,7 @@ func (cmd *productSearchCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("search failed: %w", err)
 	}
+	sortByPrice(products)
 	if cmd.JSON {
 		return printJSON(os.Stdout, products)
 	}
@@ -49,10 +50,15 @@ func (cmd *productSearchCommand) Execute(args []string) error {
 	return nil
 }
 
-func printProducts(products []appie.Product) {
-	slices.SortFunc(products, func(a, b appie.Product) int {
+// sortByPrice sorts products by price, low to high.
+func sortByPrice(products []appie.Product) {
+	slices.SortStableFunc(products, func(a, b appie.Product) int {
 		return cmp.Compare(a.Price.Now, b.Price.Now)
 	})
+}
+
+func printProducts(products []appie.Product) {
+	sortByPrice(products)
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, p := range products {
 		bonus := ""

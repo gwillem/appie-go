@@ -107,15 +107,27 @@ func orderTotals(order *appie.Order, f *appie.Fulfillment) (total, discount floa
 	return total, discount
 }
 
+// restOrderDetail is a FulfillmentDetail without the fields that are unknown for a
+// REST order. Its own fields replace the embedded ones in the JSON.
+type restOrderDetail struct {
+	*appie.FulfillmentDetail
+	Cancellable *bool    `json:"cancellable,omitempty"` // never known
+	Discount    *float64 `json:"discount,omitempty"`
+	TotalPrice  *float64 `json:"totalPrice,omitempty"`
+}
+
 // orderToDetail converts a REST order, so order show --json has one format. f is
 // nil for an order that is not submitted.
-func orderToDetail(order *appie.Order, f *appie.Fulfillment, orderID int) *appie.FulfillmentDetail {
-	d := &appie.FulfillmentDetail{
+func orderToDetail(order *appie.Order, f *appie.Fulfillment, orderID int) restOrderDetail {
+	d := restOrderDetail{FulfillmentDetail: &appie.FulfillmentDetail{
 		OrderID:             orderID,
 		PriceBeforeDiscount: order.Subtotal(),
 		OrderLines:          make([]appie.OrderLine, 0, len(order.Items)),
+	}}
+	// AH has no order summary for most submitted orders.
+	if total, discount := orderTotals(order, f); total > 0 {
+		d.TotalPrice, d.Discount = &total, &discount
 	}
-	d.TotalPrice, d.Discount = orderTotals(order, f)
 	if f != nil {
 		d.ClosingDateTime, d.Reopenable, d.Delivery = f.ClosingDateTime, f.Reopenable, f.Delivery
 		d.Delivery.Status = f.Status

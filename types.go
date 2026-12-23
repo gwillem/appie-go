@@ -350,11 +350,11 @@ type Receipt struct {
 	// TotalAmount is the total purchase amount in EUR.
 	TotalAmount float64 `json:"totalAmount"`
 	// Items contains the purchased products (only in detailed receipt).
-	Items []ReceiptItem `json:"items,omitempty"`
+	Items []ReceiptItem `json:"items,omitzero"`
 	// Discounts contains bonus/promotion discounts applied to the receipt.
-	Discounts []ReceiptDiscount `json:"discounts,omitempty"`
+	Discounts []ReceiptDiscount `json:"discounts,omitzero"`
 	// Payments contains the payment methods used.
-	Payments []ReceiptPayment `json:"payments,omitempty"`
+	Payments []ReceiptPayment `json:"payments,omitzero"`
 }
 
 // ReceiptItem represents a single item on a receipt.

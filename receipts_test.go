@@ -458,3 +458,26 @@ func TestReceiptsStopsEarly(t *testing.T) {
 		t.Errorf("got %d requests for receipts on the first page, want 1", requests)
 	}
 }
+
+func TestGetReceiptNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"data":{"posReceiptDetails":null}}`) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	if r, err := New(WithBaseURL(srv.URL)).GetReceipt(context.Background(), "nope"); err == nil {
+		t.Errorf("got %+v, want an error", r)
+	}
+}
+
+func TestReceiptJSONKeepsEmptySlices(t *testing.T) {
+	b, err := json.Marshal(Receipt{Items: []ReceiptItem{}, Discounts: []ReceiptDiscount{}, Payments: []ReceiptPayment{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"items":[]`, `"discounts":[]`, `"payments":[]`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("missing %s in %s", want, b)
+		}
+	}
+}

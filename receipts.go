@@ -159,6 +159,9 @@ func (c *Client) GetReceipt(ctx context.Context, id string) (*Receipt, error) {
 	}
 
 	details := resp.PosReceiptDetails
+	if details.ID == "" {
+		return nil, fmt.Errorf("receipt %q not found", id)
+	}
 	items := make([]ReceiptItem, 0, len(details.Products))
 	for _, p := range details.Products {
 		var unitPrice float64

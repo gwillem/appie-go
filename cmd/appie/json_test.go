@@ -39,7 +39,7 @@ func TestOrderToDetail(t *testing.T) {
 	if d.OrderID != 7 || d.Delivery.Status != "SUBMITTED" || d.Delivery.Slot.Date != "2026-12-29" || d.ClosingDateTime != f.ClosingDateTime || !d.Reopenable {
 		t.Errorf("order fields: %+v", d)
 	}
-	if d.PriceBeforeDiscount != 6 || d.Discount != 2 || d.TotalPrice != 4 {
+	if d.PriceBeforeDiscount != 6 || d.Discount == nil || *d.Discount != 2 || d.TotalPrice == nil || *d.TotalPrice != 4 {
 		t.Errorf("prices: %+v", d)
 	}
 	if len(d.OrderLines) != 2 {
@@ -60,5 +60,28 @@ func TestOrderToDetail(t *testing.T) {
 	}
 	if b, _ := json.Marshal(d); !strings.Contains(string(b), `"orderLines":[]`) {
 		t.Errorf("empty cart: got %s", b)
+	}
+
+	// Without order summary the totals are unknown, and AH never tells whether a
+	// changeable order can be cancelled.
+	b, err := json.Marshal(orderToDetail(order, nil, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"cancellable", "discount", "totalPrice"} {
+		if strings.Contains(string(b), `"`+field+`"`) {
+			t.Errorf("unknown %s is in the JSON: %s", field, b)
+		}
+	}
+	if !strings.Contains(string(b), `"priceBeforeDiscount":6`) {
+		t.Errorf("missing priceBeforeDiscount: %s", b)
+	}
+}
+
+func TestSortByPrice(t *testing.T) {
+	products := []appie.Product{{ID: 1, Price: appie.Price{Now: 3}}, {ID: 2, Price: appie.Price{Now: 1}}}
+	sortByPrice(products)
+	if products[0].ID != 2 {
+		t.Errorf("got %+v, want the cheapest first", products)
 	}
 }

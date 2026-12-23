@@ -251,13 +251,12 @@ func TestConcurrentRefreshUsesRotatedTokenOnce(t *testing.T) {
 			n := refreshCount
 			refreshMu.Unlock()
 
-			rt := r.Header.Get("Authorization")
-			_ = rt
-
 			var body struct {
 				RefreshToken string `json:"refreshToken"`
 			}
-			json.NewDecoder(r.Body).Decode(&body)
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
 
 			if n > 1 && body.RefreshToken != "refresh-v2" {
 				http.Error(w, "refresh token already rotated", http.StatusUnauthorized)
@@ -268,13 +267,17 @@ func TestConcurrentRefreshUsesRotatedTokenOnce(t *testing.T) {
 			if n > 1 {
 				nextRefresh = "refresh-v3"
 			}
-			json.NewEncoder(w).Encode(token{
+			if err := json.NewEncoder(w).Encode(token{
 				AccessToken:  fmt.Sprintf("access-v%d", n+1),
 				RefreshToken: nextRefresh,
 				ExpiresIn:    86400,
-			})
+			}); err != nil {
+				t.Error(err)
+			}
 		case "/test-endpoint":
-			json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"status": "ok"}); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -289,14 +292,14 @@ func TestConcurrentRefreshUsesRotatedTokenOnce(t *testing.T) {
 	ctx := context.Background()
 	const workers = 8
 	errCh := make(chan error, workers)
-	for i := 0; i < workers; i++ {
+	for range workers {
 		go func() {
 			var result map[string]string
 			errCh <- client.DoRequest(ctx, http.MethodGet, "/test-endpoint", nil, &result)
 		}()
 	}
 
-	for i := 0; i < workers; i++ {
+	for range workers {
 		if err := <-errCh; err != nil {
 			t.Fatal(err)
 		}

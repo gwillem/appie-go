@@ -357,7 +357,7 @@ func TestGetFulfillmentsFiltersAndKeepsDeliveryFields(t *testing.T) {
 		query = req.Query
 		if err := json.NewEncoder(w).Encode(graphQLResponse[json.RawMessage]{Data: json.RawMessage(`{
 			"orderFulfillments": {"result": [
-				{"orderId": 1, "shoppingType": "DELIVERY", "delivery": {
+				{"orderId": 1, "shoppingType": "DELIVERY", "closingDateTime": "2025-04-14T22:59:00Z", "isAfterCutOff": true, "delivery": {
 					"status": "DELIVERED", "method": "HOME_DELIVERY", "deliveryMessage": "Bezorgd",
 					"slot": {"date": "2025-04-15", "dateDisplay": "dinsdag 15 april", "timeDisplay": "18:00 - 20:00"},
 					"address": {"street": "Keizersgracht", "houseNumber": 42, "city": "Amsterdam"}}},
@@ -393,6 +393,9 @@ func TestGetFulfillmentsFiltersAndKeepsDeliveryFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := got[0]
+	if !f.IsAfterCutOff || f.ClosingDateTime != "2025-04-14T22:59:00Z" {
+		t.Errorf("got IsAfterCutOff %v, ClosingDateTime %q", f.IsAfterCutOff, f.ClosingDateTime)
+	}
 	if f.ShoppingType != "DELIVERY" || f.DeliveryMessage != "Bezorgd" {
 		t.Errorf("got ShoppingType %q, DeliveryMessage %q", f.ShoppingType, f.DeliveryMessage)
 	}
@@ -402,7 +405,7 @@ func TestGetFulfillmentsFiltersAndKeepsDeliveryFields(t *testing.T) {
 	if f.Delivery.Address.City != "Amsterdam" || f.Delivery.Address.HouseNumber != 42 {
 		t.Errorf("address not populated: %+v", f.Delivery.Address)
 	}
-	for _, field := range []string{"shoppingType", "dateDisplay", "timeDisplay", "address"} {
+	for _, field := range []string{"shoppingType", "closingDateTime", "isAfterCutOff", "dateDisplay", "timeDisplay", "address"} {
 		if !strings.Contains(query, field) {
 			t.Errorf("query does not request %s", field)
 		}

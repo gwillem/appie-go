@@ -2,6 +2,7 @@ package appie
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -106,6 +107,9 @@ func (c *Client) getBonusSection(ctx context.Context, category string) ([]Produc
 // GetBonusProducts retrieves all products currently on bonus (promotion)
 // across all categories. Results are deduplicated by product title (since
 // group-level bonus entries have no product ID).
+//
+// If some categories fail, the products of the others are returned together with
+// an error that names the failed categories.
 func (c *Client) GetBonusProducts(ctx context.Context) ([]Product, error) {
 	categories, err := c.getBonusMetadata(ctx)
 	if err != nil {
@@ -114,11 +118,16 @@ func (c *Client) GetBonusProducts(ctx context.Context) ([]Product, error) {
 
 	seen := make(map[string]bool)
 	var products []Product
+	var errs []error
 
 	for _, category := range categories {
 		catProducts, err := c.getBonusSection(ctx, category)
 		if err != nil {
-			return nil, err
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 
 		for _, p := range catProducts {
@@ -130,7 +139,7 @@ func (c *Client) GetBonusProducts(ctx context.Context) ([]Product, error) {
 		}
 	}
 
-	return products, nil
+	return products, errors.Join(errs...)
 }
 
 // GetSpotlightBonusProducts retrieves featured/highlighted bonus products.

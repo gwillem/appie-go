@@ -2,6 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -102,5 +107,84 @@ func TestPrintFulfillmentDetail(t *testing.T) {
 	got = render(open)
 	if strings.Contains(got, "closed") || !strings.Contains(got, "Melk 2 6.00") || !strings.Contains(got, "1 items 6.00") {
 		t.Errorf("open: got %q", got)
+	}
+}
+
+func TestChangeOrder(t *testing.T) {
+	const submit = "Submit it again in the AH app"
+	for _, tc := range []struct {
+		name, status string
+		afterCutOff  bool
+		changeFails  bool
+		revertFails  bool
+		wantCalls    string // API calls and the change itself, in order
+		wantErr      string
+		wantStderr   string
+	}{
+		{name: "submitted", status: "SUBMITTED", wantCalls: "reopen change", wantStderr: submit},
+		{name: "with ETA", status: "SUBMITTED_WITH_SHORTREC_ETA", wantCalls: "reopen change", wantStderr: submit},
+		{name: "already reopened", status: "REOPENED", wantCalls: "change", wantStderr: submit},
+		{name: "after cut-off", status: "SUBMITTED", afterCutOff: true, wantErr: "can no longer be changed"},
+		{name: "reopened after cut-off", status: "REOPENED", afterCutOff: true, wantErr: "can no longer be changed"},
+		{name: "change fails", status: "SUBMITTED", changeFails: true, wantCalls: "reopen change revert", wantErr: "rejected", wantStderr: "back to its submitted state"},
+		{name: "change and revert fail", status: "SUBMITTED", changeFails: true, revertFails: true, wantCalls: "reopen change revert", wantErr: "rejected", wantStderr: submit},
+		{name: "change fails on reopened order", status: "REOPENED", changeFails: true, wantCalls: "change", wantErr: "rejected", wantStderr: submit},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				call, resp := "reopen", `{"data": {"orderReopen": {"status": "SUCCESS"}}}`
+				if strings.Contains(string(body), "orderRevert") {
+					call, resp = "revert", `{"data": {"orderRevert": {"status": "SUCCESS"}}}`
+					if tc.revertFails {
+						resp = `{"data": {"orderRevert": {"status": "FAILED"}}}`
+					}
+				}
+				calls = append(calls, call)
+				if _, err := w.Write([]byte(resp)); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer srv.Close()
+
+			// AH reports modifiable for every order, also after the cut-off.
+			orders := []appie.Fulfillment{{OrderID: 7, Status: tc.status, Modifiable: true, IsAfterCutOff: tc.afterCutOff}}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var stderr bytes.Buffer
+			err := changeOrder(ctx, &stderr, appie.New(appie.WithBaseURL(srv.URL)), orders, 7, func() error {
+				calls = append(calls, "change")
+				if tc.changeFails {
+					cancel() // the revert must also work after Ctrl-C
+					return errors.New("rejected")
+				}
+				return nil
+			})
+
+			if got := strings.Join(calls, " "); got != tc.wantCalls {
+				t.Errorf("got calls %q, want %q", got, tc.wantCalls)
+			}
+			if (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("got error %v, want %q", err, tc.wantErr)
+			}
+			if !strings.Contains(stderr.String(), tc.wantStderr) || (tc.wantStderr == "" && stderr.Len() > 0) {
+				t.Errorf("got stderr %q, want %q", stderr.String(), tc.wantStderr)
+			}
+		})
+	}
+}
+
+func TestOrderUnknownArgument(t *testing.T) {
+	for arg, want := range map[string]string{
+		"123": `unknown argument "123", did you mean: appie order show 123`,
+		"rm":  `unknown command "rm", see: appie order --help`,
+	} {
+		if err := (&orderCommand{}).Execute([]string{arg, "9"}); err == nil || err.Error() != want {
+			t.Errorf("%s: got %v, want %s", arg, err, want)
+		}
 	}
 }

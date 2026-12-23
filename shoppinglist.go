@@ -7,19 +7,6 @@ import (
 	"strings"
 )
 
-// listResponse matches the API response for favorite lists (v3).
-type listResponse struct {
-	ID                 string `json:"id"`
-	Description        string `json:"description"`
-	ItemCount          int    `json:"itemCount"`
-	HasFavoriteProduct bool   `json:"hasFavoriteProduct"`
-	ProductImages      [][]struct {
-		Width  int    `json:"width"`
-		Height int    `json:"height"`
-		URL    string `json:"url"`
-	} `json:"productImages"`
-}
-
 // shoppingListItem is the v2 request body format for adding items.
 type shoppingListItem struct {
 	Description   string `json:"description"`
@@ -31,26 +18,37 @@ type shoppingListItem struct {
 	StrikeThrough bool   `json:"strikeThrough"`
 }
 
-// GetShoppingLists retrieves all favorite lists (v3) for the authenticated user.
-// The API quirk requires a productId parameter, but returns all lists regardless.
-// Pass 0 to use a default product ID (recommended).
-func (c *Client) GetShoppingLists(ctx context.Context, productID int) ([]ShoppingList, error) {
-	if productID <= 0 {
-		productID = 1 // Default product ID - API requires it but returns all lists
-	}
-	path := fmt.Sprintf("/mobile-services/lists/v3/lists?productId=%d", productID)
+// GetShoppingLists retrieves all favorite lists for the authenticated user.
+// The productID parameter is ignored and kept for backwards compatibility; pass 0.
+func (c *Client) GetShoppingLists(ctx context.Context, _ int) ([]ShoppingList, error) {
+	const query = `query FetchFavoriteLists($ids: [String!]!) {
+  favoriteListV2(ids: $ids) {
+    id
+    description
+    totalSize
+  }
+}`
 
-	var result []listResponse
-	if err := c.DoRequest(ctx, http.MethodGet, path, nil, &result); err != nil {
+	// An empty (non-null) ids array returns all lists.
+	variables := map[string]any{"ids": []string{}}
+
+	var result struct {
+		FavoriteListV2 []struct {
+			ID          string `json:"id"`
+			Description string `json:"description"`
+			TotalSize   int    `json:"totalSize"`
+		} `json:"favoriteListV2"`
+	}
+	if err := c.DoGraphQL(ctx, query, variables, &result); err != nil {
 		return nil, fmt.Errorf("get shopping lists failed: %w", err)
 	}
 
-	lists := make([]ShoppingList, 0, len(result))
-	for _, r := range result {
+	lists := make([]ShoppingList, 0, len(result.FavoriteListV2))
+	for _, r := range result.FavoriteListV2 {
 		lists = append(lists, ShoppingList{
 			ID:        r.ID,
 			Name:      r.Description,
-			ItemCount: r.ItemCount,
+			ItemCount: r.TotalSize,
 		})
 	}
 

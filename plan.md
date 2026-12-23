@@ -212,7 +212,7 @@ func main() {
 | `GetProduct()` | ✅ | |
 | `GetBonusProducts()` | ✅ | Returns 0 products when category has no bonus |
 | `GetOrder()` | ✅ | |
-| `GetShoppingLists()` | ✅ | API requires productId param (pass 0 for default) |
+| `GetShoppingLists()` | ✅ | GraphQL `favoriteListV2`; productID param is ignored (pass 0) |
 | `GetMember()` | ✅ | Uses GraphQL FetchMember |
 | `GetMemberFull()` | ✅ | Full profile with address, cards, audiences |
 | `GetBonusCard()` | ✅ | Returns bonus card number from member profile |

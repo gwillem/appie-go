@@ -218,8 +218,13 @@ type Fulfillment struct {
 	TotalPrice float64 `json:"totalPrice"`
 	// TransactionCompleted indicates if the order has been paid/finalized.
 	TransactionCompleted bool `json:"transactionCompleted"`
-	// Modifiable indicates if items can still be added/changed.
+	// Modifiable is returned by AH, but stays true after the cut-off and even for
+	// delivered orders. Use IsAfterCutOff instead.
 	Modifiable bool `json:"modifiable"`
+	// ClosingDateTime is the deadline for changing the order (UTC, RFC 3339).
+	ClosingDateTime string `json:"closingDateTime,omitempty"`
+	// IsAfterCutOff indicates that the order can no longer be changed.
+	IsAfterCutOff bool `json:"isAfterCutOff"`
 	// Reopenable indicates if the order can be reopened.
 	Reopenable bool `json:"reopenable"`
 	// IsSubscriptionOrder indicates if the order is part of a subscription.

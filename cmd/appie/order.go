@@ -16,10 +16,10 @@ import (
 )
 
 type orderCommand struct {
-	List orderListCommand `command:"list" description:"List orders (open by default)"`
-	Show orderShowCommand `command:"show" description:"Show contents of an order"`
-	Add  orderAddCommand  `command:"add" description:"Add a product to an order"`
-	Rm   orderRmCommand   `command:"rm" description:"Remove a product from an order"`
+	List   orderListCommand   `command:"list" description:"List orders (open by default)"`
+	Show   orderShowCommand   `command:"show" description:"Show contents of an order"`
+	Add    orderAddCommand    `command:"add" description:"Add a product to an order"`
+	Remove orderRemoveCommand `command:"remove" description:"Remove a product from an order"`
 }
 
 func (cmd *orderCommand) Execute(args []string) error {
@@ -80,9 +80,10 @@ func findFulfillment(fulfillments []appie.Fulfillment, orderID string) *appie.Fu
 	return nil
 }
 
-// ensureOrderOpen finds the fulfillment for orderID, validates it exists,
-// reopens the order if SUBMITTED/CONFIRMED, and sets the client's active order ID.
-func ensureOrderOpen(ctx context.Context, client *appie.Client, fulfillments []appie.Fulfillment, orderID int) error {
+// ensureOrderOpen checks that orderID is an open order before its cut-off, reopens
+// it if needed, and sets it as the client's active order. appie cannot submit an
+// order, so it tells the user on stderr to do that.
+func ensureOrderOpen(ctx context.Context, stderr io.Writer, client *appie.Client, fulfillments []appie.Fulfillment, orderID int) error {
 	var found *appie.Fulfillment
 	for i, f := range fulfillments {
 		if f.OrderID == orderID {
@@ -95,12 +96,16 @@ func ensureOrderOpen(ctx context.Context, client *appie.Client, fulfillments []a
 		return fmt.Errorf("order %d not found in open orders", orderID)
 	}
 
-	if found.Status == "SUBMITTED" || found.Status == "CONFIRMED" {
+	if found.IsAfterCutOff {
+		return fmt.Errorf("order %d can no longer be changed (closed at %s)", orderID, found.ClosingDateTime)
+	}
+
+	if found.Status != string(appie.FulfillmentReopened) {
 		if err := client.ReopenOrder(ctx, orderID); err != nil {
 			return fmt.Errorf("failed to reopen order: %w", err)
 		}
-		fmt.Printf("Reopened order %d (was %s)\n", orderID, found.Status)
 	}
+	fmt.Fprintf(stderr, "Order %d is reopened (was %s). Submit it again in the AH app, and check there that your change was saved.\n", orderID, found.Status) //nolint:errcheck
 
 	client.SetOrderID(orderID)
 	return nil
@@ -376,10 +381,6 @@ func (cmd *orderAddCommand) Execute(args []string) error {
 	}
 
 	orderID := cmd.Args.OrderID
-	if err := ensureOrderOpen(ctx, client, fulfillments, orderID); err != nil {
-		return err
-	}
-
 	product := cmd.Args.Product
 	qty := cmd.Quantity
 
@@ -402,6 +403,10 @@ func (cmd *orderAddCommand) Execute(args []string) error {
 		fmt.Printf("Found: %s\n", products[0].Title)
 	}
 
+	// Last, so a failed product search does not leave the order reopened.
+	if err := ensureOrderOpen(ctx, os.Stderr, client, fulfillments, orderID); err != nil {
+		return err
+	}
 	if err := client.AddToOrder(ctx, []appie.OrderItem{{ProductID: productID, Quantity: qty}}); err != nil {
 		return err
 	}
@@ -410,16 +415,16 @@ func (cmd *orderAddCommand) Execute(args []string) error {
 	return nil
 }
 
-// rm subcommand
+// remove subcommand
 
-type orderRmCommand struct {
+type orderRemoveCommand struct {
 	Args struct {
 		OrderID   int `positional-arg-name:"order-id" required:"true"`
 		ProductID int `positional-arg-name:"product-id" required:"true"`
 	} `positional-args:"yes"`
 }
 
-func (cmd *orderRmCommand) Execute(args []string) error {
+func (cmd *orderRemoveCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err
@@ -431,7 +436,7 @@ func (cmd *orderRmCommand) Execute(args []string) error {
 	}
 
 	orderID := cmd.Args.OrderID
-	if err := ensureOrderOpen(ctx, client, fulfillments, orderID); err != nil {
+	if err := ensureOrderOpen(ctx, os.Stderr, client, fulfillments, orderID); err != nil {
 		return err
 	}
 

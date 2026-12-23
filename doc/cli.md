@@ -149,7 +149,7 @@ Invoice:  1234500-00456
 
 #### `order add <order-id> <product> [-n quantity]`
 
-Add a product to an order. `<product>` can be a numeric product ID or a search term. Reopens the order if submitted.
+Add a product to an order. `<product>` can be a numeric product ID or a search term. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. Orders past their cut-off time are refused.
 
 ```
   -n, --quantity NUM    Quantity to add (default: 1)
@@ -175,13 +175,13 @@ $ appie order add 1234567 "hagelslag puur"
 multiple matches for "hagelslag puur", specify product ID
 ```
 
-#### `order rm <order-id> <product-id>`
+#### `order remove <order-id> <product-id>`
 
-Remove a product from an order. Reopens the order if submitted.
+Remove a product from an order. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. Orders past their cut-off time are refused.
 
 ```
-$ appie order rm 1234567 371880
-Removed Optimel Drinkyoghurt aardbei from order 1234567
+$ appie order remove 1234567 371880
+Removed 371880 from order 1234567
 ```
 
 ### `koopjes <postcode>`

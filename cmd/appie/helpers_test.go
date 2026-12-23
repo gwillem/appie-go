@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -102,5 +105,53 @@ func TestPrintFulfillmentDetail(t *testing.T) {
 	got = render(open)
 	if strings.Contains(got, "closed") || !strings.Contains(got, "Melk 2 6.00") || !strings.Contains(got, "1 items 6.00") {
 		t.Errorf("open: got %q", got)
+	}
+}
+
+func TestEnsureOrderOpen(t *testing.T) {
+	for _, tc := range []struct {
+		status      string
+		afterCutOff bool
+		wantReopen  bool
+		wantErr     string
+	}{
+		{"SUBMITTED", false, true, ""},
+		{"CONFIRMED", false, true, ""},
+		{"SUBMITTED_WITH_SHORTREC_ETA", false, true, ""},
+		{"REOPENED", false, false, ""},
+		{"SUBMITTED", true, false, "can no longer be changed"},
+		{"REOPENED", true, false, "can no longer be changed"},
+	} {
+		t.Run(fmt.Sprintf("%s after cut-off=%v", tc.status, tc.afterCutOff), func(t *testing.T) {
+			reopened := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				reopened = true
+				if _, err := w.Write([]byte(`{"data": {"orderReopen": {"status": "SUCCESS"}}}`)); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer srv.Close()
+
+			// AH reports modifiable for every order, also after the cut-off.
+			orders := []appie.Fulfillment{{OrderID: 7, Status: tc.status, Modifiable: true, IsAfterCutOff: tc.afterCutOff}}
+			var stderr bytes.Buffer
+			err := ensureOrderOpen(t.Context(), &stderr, appie.New(appie.WithBaseURL(srv.URL)), orders, 7)
+
+			if reopened != tc.wantReopen {
+				t.Errorf("reopened=%v, want %v", reopened, tc.wantReopen)
+			}
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("got error %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(stderr.String(), "Submit it again in the AH app") {
+				t.Errorf("got %q, want a warning to submit the order", stderr.String())
+			}
+		})
 	}
 }

@@ -62,6 +62,8 @@ const fetchFulfillmentsQuery = `query FetchOrderFulfillments($status: Fulfillmen
 fragment OrderFulfillment on Fulfillment {
   orderId
   shoppingType
+  closingDateTime
+  isAfterCutOff
   transactionCompleted
   modifiable
   delivery {
@@ -192,6 +194,8 @@ type fulfillmentsGQLResponse struct {
 
 type fulfillmentGQLResult struct {
 	ShoppingType         string `json:"shoppingType"`
+	ClosingDateTime      string `json:"closingDateTime"`
+	IsAfterCutOff        bool   `json:"isAfterCutOff"`
 	OrderID              int    `json:"orderId"`
 	TransactionCompleted bool   `json:"transactionCompleted"`
 	Modifiable           bool   `json:"modifiable"`
@@ -322,6 +326,8 @@ func (c *Client) GetFulfillments(ctx context.Context, opts ...FulfillmentOption)
 			Reopenable:           r.Reopenable,
 			IsSubscriptionOrder:  r.IsSubscriptionOrder,
 			DeliveryMessage:      r.Delivery.DeliveryMessage,
+			ClosingDateTime:      r.ClosingDateTime,
+			IsAfterCutOff:        r.IsAfterCutOff,
 			Delivery:             r.Delivery.FulfillmentDelivery,
 		})
 	}

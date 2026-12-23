@@ -309,7 +309,8 @@ type OrderLineProduct struct {
 	Category string `json:"category,omitempty"`
 	// ListPrice is the base price.
 	ListPrice float64 `json:"listPrice"`
-	// CurrentPrice is the unit price. Discounts across items (e.g. "2e gratis") are
+	// CurrentPrice is the unit price in today's catalog, which can differ from the
+	// price paid. Discounts across items (e.g. "2e gratis") are
 	// not included; see FulfillmentDetail.Discount.
 	CurrentPrice float64 `json:"currentPrice"`
 	// WasPrice is the previous price before discount (0 if none).

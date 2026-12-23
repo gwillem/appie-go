@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"strconv"
@@ -329,16 +330,28 @@ func printFulfillmentDetail(out io.Writer, detail *appie.FulfillmentDetail) erro
 	switch status := appie.FulfillmentStatus(detail.Delivery.Status); {
 	case total == 0 && status != appie.FulfillmentDelivered && status != appie.FulfillmentCancelled:
 		total = subtotal // open orders can have no total yet
-	case detail.Discount > 0:
-		// The line prices already include some discounts, so show AH's own figures.
-		fmt.Fprintf(w, "\t\t\t\t%6.2f  before discount\n", detail.PriceBeforeDiscount)
-		fmt.Fprintf(w, "\t\t\t\t-%5.2f  bonus\n", detail.Discount)
-		if other := total - (detail.PriceBeforeDiscount - detail.Discount); other >= 0.005 {
+	default:
+		// The line prices are not the prices paid, so show AH's own figures.
+		other := total - (detail.PriceBeforeDiscount - detail.Discount)
+		hasOther := math.Abs(other) >= 0.005
+		if detail.Discount > 0 || hasOther {
+			fmt.Fprintf(w, "\t\t\t\t%6.2f  before discount\n", detail.PriceBeforeDiscount)
+		}
+		if detail.Discount > 0 {
+			fmt.Fprintf(w, "\t\t\t\t-%5.2f  bonus\n", detail.Discount)
+		}
+		if hasOther {
 			fmt.Fprintf(w, "\t\t\t\t%6.2f  other costs\n", other)
 		}
 	}
 	fmt.Fprintf(w, "\t\t\t%d items\t%6.2f\n", len(detail.OrderLines), total)
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if detail.Delivery.Status == string(appie.FulfillmentDelivered) {
+		fmt.Fprintln(out, "\nProducts are listed at current prices, which can differ from what you paid.")
+	}
+	return nil
 }
 
 // add subcommand

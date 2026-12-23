@@ -79,6 +79,17 @@ func TestPrintFulfillmentDetail(t *testing.T) {
 		}
 	}
 
+	delivered.PriceBeforeDiscount, delivered.Discount, delivered.TotalPrice = 9, 0, 14
+	got = render(delivered)
+	for _, want := range []string{"9.00 before discount", "5.00 other costs", "2 items 14.00", "current prices"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("costs without discount: missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "bonus") {
+		t.Errorf("costs without discount: unexpected bonus line in %q", got)
+	}
+
 	cancelled := &appie.FulfillmentDetail{OrderID: 9, OrderLines: []appie.OrderLine{{Quantity: 2, Product: product}}}
 	cancelled.Delivery.Status = "CANCELLED"
 	if got := render(cancelled); !strings.Contains(got, "1 items 0.00") {

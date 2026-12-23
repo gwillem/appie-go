@@ -419,3 +419,38 @@ func TestGetFulfillmentDetailNotFound(t *testing.T) {
 		t.Errorf("got %+v, want error for unknown order", detail)
 	}
 }
+
+func TestGetFulfillmentDetailInvoiceOnlyWhenDelivered(t *testing.T) {
+	for status, wantInvoice := range map[string]string{"DELIVERED": "INV-1", "CANCELLED": ""} {
+		t.Run(status, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req graphQLRequest
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Error(err)
+				}
+				body := `{"data": {"orderFulfillment": {"orderId": 1, "delivery": {"status": "` + status + `"}}}}`
+				if strings.Contains(req.Query, "costOverview") {
+					body = `{"data": {"orderFulfillment": {"costOverview": {"invoiceId": "INV-1"}}}}`
+					if status != "DELIVERED" { // as the API does
+						body = `{"errors": [{"message": "Subgraph errors redacted"}]}`
+					}
+				}
+				if _, err := w.Write([]byte(body)); err != nil {
+					t.Error(err)
+				}
+			}))
+			defer srv.Close()
+
+			detail, err := New(WithBaseURL(srv.URL)).GetFulfillmentDetail(t.Context(), 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if detail.InvoiceID != wantInvoice {
+				t.Errorf("got invoice %q, want %q", detail.InvoiceID, wantInvoice)
+			}
+			if detail.OrderLines == nil {
+				t.Error("OrderLines is nil, want an empty slice")
+			}
+		})
+	}
+}

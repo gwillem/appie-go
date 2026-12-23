@@ -261,16 +261,19 @@ type DeliverySlot struct {
 type FulfillmentDetail struct {
 	// OrderID is the numeric order identifier.
 	OrderID int `json:"orderId"`
-	// ClosingDateTime is when the order was finalized.
+	// ClosingDateTime is the deadline for changing the order. It is also set for
+	// open and cancelled orders.
 	ClosingDateTime string `json:"closingDateTime,omitempty"`
 	// Cancellable indicates if the order can still be cancelled.
 	Cancellable bool `json:"cancellable"`
 	// Reopenable indicates if the order can be reopened.
 	Reopenable bool `json:"reopenable"`
+	// TotalPrice is the order total in EUR, after discounts.
+	TotalPrice float64 `json:"totalPrice"`
 	// Delivery contains delivery details.
 	// May be empty (no slot date) for cancelled orders.
 	Delivery FulfillmentDelivery `json:"delivery"`
-	// InvoiceID is the invoice reference for this order. It may be empty in some unknown circumstances.
+	// InvoiceID is the invoice reference. Only delivered orders have one.
 	InvoiceID string `json:"invoiceId,omitempty"`
 	// OrderLines contains the products in this order.
 	OrderLines []OrderLine `json:"orderLines"`
@@ -300,7 +303,8 @@ type OrderLineProduct struct {
 	Category string `json:"category,omitempty"`
 	// ListPrice is the base price.
 	ListPrice float64 `json:"listPrice"`
-	// CurrentPrice is the current (possibly discounted) price.
+	// CurrentPrice is the unit price. Discounts across items (e.g. "2e gratis") are
+	// not included; see FulfillmentDetail.TotalPrice.
 	CurrentPrice float64 `json:"currentPrice"`
 	// WasPrice is the previous price before discount (0 if none).
 	WasPrice float64 `json:"wasPrice,omitempty"`

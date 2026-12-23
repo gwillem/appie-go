@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"strconv"
@@ -244,7 +245,7 @@ func (cmd *orderShowCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to get order details: %w", err)
 	}
-	return printFulfillmentDetail(detail)
+	return printFulfillmentDetail(os.Stdout, detail)
 }
 
 // hasFulfillmentDetail reports whether AH serves the order through the GraphQL
@@ -270,24 +271,18 @@ func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfil
 	return printOrder(order, f)
 }
 
-func printFulfillmentDetail(detail *appie.FulfillmentDetail) error {
-	fmt.Printf("Order %d", detail.OrderID)
-	if detail.ClosingDateTime != "" {
-		fmt.Printf("  (closed %s)", detail.ClosingDateTime)
-	} else if detail.Delivery.Status != "" {
-		fmt.Printf("  %s", detail.Delivery.Status)
-	}
-	fmt.Println()
+func printFulfillmentDetail(out io.Writer, detail *appie.FulfillmentDetail) error {
+	fmt.Fprintf(out, "Order %d  %s\n", detail.OrderID, detail.Delivery.Status)
 
 	if detail.Delivery.Slot.Date != "" {
 		delivery := formatNLDate(detail.Delivery.Slot.Date)
 		if detail.Delivery.Slot.StartTime != "" {
 			delivery += fmt.Sprintf("  %s - %s", detail.Delivery.Slot.StartTime, detail.Delivery.Slot.EndTime)
 		}
-		fmt.Printf("Delivery: %s  %s\n", detail.Delivery.Method, delivery)
+		fmt.Fprintf(out, "Delivery: %s  %s\n", detail.Delivery.Method, delivery)
 
 		if detail.Delivery.Address.Street != "" {
-			fmt.Printf("Address:  %s %d%s, %s %s\n",
+			fmt.Fprintf(out, "Address:  %s %d%s, %s %s\n",
 				detail.Delivery.Address.Street,
 				detail.Delivery.Address.HouseNumber,
 				detail.Delivery.Address.HouseNumberExtra,
@@ -296,38 +291,44 @@ func printFulfillmentDetail(detail *appie.FulfillmentDetail) error {
 			)
 		}
 		if detail.InvoiceID != "" {
-			fmt.Printf("Invoice:  %s\n", detail.InvoiceID)
+			fmt.Fprintf(out, "Invoice:  %s\n", detail.InvoiceID)
 		}
 	}
-	fmt.Println()
+	fmt.Fprintln(out)
 
 	if len(detail.OrderLines) == 0 {
-		fmt.Println("No items")
+		fmt.Fprintln(out, "No items")
 		return nil
 	}
 
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	var total float64
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	var subtotal float64
 	for _, ol := range detail.OrderLines {
+		// AllocatedQuantity is only final once the order has been delivered.
+		qty, qtyText := ol.Quantity, strconv.Itoa(ol.Quantity)
+		if detail.Delivery.Status == string(appie.FulfillmentDelivered) && ol.AllocatedQuantity != ol.Quantity {
+			qty, qtyText = ol.AllocatedQuantity, fmt.Sprintf("%d/%d", ol.AllocatedQuantity, ol.Quantity)
+		}
 		if ol.Product == nil {
+			fmt.Fprintf(w, "  \t(product no longer available)\t\t%s\t\n", qtyText)
 			continue
 		}
-		linePrice := float64(ol.AllocatedQuantity) * ol.Product.CurrentPrice
-		total += linePrice
+		linePrice := float64(qty) * ol.Product.CurrentPrice
+		subtotal += linePrice
+		fmt.Fprintf(w, "  %d\t%s\t%s\t%s\t%6.2f\n",
+			ol.Product.ID, ol.Product.Title, ol.Product.SalesUnitSize, qtyText, linePrice)
+	}
 
-		qty := ol.AllocatedQuantity
-		if qty != ol.Quantity {
-			fmt.Fprintf(w, "  %d\t%s\t%s\t%d/%d\t%6.2f\n",
-				ol.Product.ID, ol.Product.Title, ol.Product.SalesUnitSize,
-				qty, ol.Quantity, linePrice)
-		} else {
-			fmt.Fprintf(w, "  %d\t%s\t%s\t%d\t%6.2f\n",
-				ol.Product.ID, ol.Product.Title, ol.Product.SalesUnitSize,
-				qty, linePrice)
-		}
+	// Open orders can have no total yet.
+	total := detail.TotalPrice
+	if total == 0 {
+		total = subtotal
 	}
 
 	fmt.Fprintf(w, "\t\t\t\t──────\n")
+	if discount := subtotal - total; discount >= 0.005 {
+		fmt.Fprintf(w, "\t\t\t\t-%5.2f  bonus\n", discount)
+	}
 	fmt.Fprintf(w, "\t\t\t%d items\t%6.2f\n", len(detail.OrderLines), total)
 	return w.Flush()
 }

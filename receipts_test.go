@@ -3,6 +3,7 @@ package appie
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -384,5 +385,76 @@ func TestConvertPOSIDsErrorIsBestEffort(t *testing.T) {
 	}
 	if v := mapping[1]; v != 0 {
 		t.Errorf("expected 0 lookup on empty map, got %d", v)
+	}
+}
+
+// receiptServer serves total receipts, newest first, and counts page requests.
+// With ignoreOffset it always returns the first page.
+func receiptServer(t *testing.T, total int, ignoreOffset bool, requests *int) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*requests++
+		var req struct {
+			Variables struct{ Offset, Limit int } `json:"variables"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Error(err)
+		}
+		offset := req.Variables.Offset
+		if ignoreOffset {
+			offset = 0
+		}
+		page := []map[string]any{}
+		for i := offset; i < min(offset+req.Variables.Limit, total); i++ {
+			page = append(page, map[string]any{"id": fmt.Sprintf("r%d", i)})
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{"posReceiptsPage": map[string]any{"posReceipts": page}},
+		}); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return New(WithBaseURL(srv.URL))
+}
+
+func TestGetReceiptsPagination(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		total                 int
+		ignoreOffset          bool
+		wantLen, wantRequests int
+	}{
+		{"none", 0, false, 0, 1},
+		{"partial last page", 250, false, 250, 3},
+		{"full last page", 200, false, 200, 3},
+		{"API repeats the first page", 250, true, 100, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests int
+			receipts, err := receiptServer(t, tc.total, tc.ignoreOffset, &requests).GetReceipts(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if receipts == nil || len(receipts) != tc.wantLen || requests != tc.wantRequests {
+				t.Errorf("got %d receipts (nil=%v) in %d requests, want %d in %d",
+					len(receipts), receipts == nil, requests, tc.wantLen, tc.wantRequests)
+			}
+		})
+	}
+}
+
+func TestReceiptsStopsEarly(t *testing.T) {
+	var requests int
+	for r, err := range receiptServer(t, 250, false, &requests).Receipts(t.Context()) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.TransactionID == "r20" {
+			break
+		}
+	}
+	if requests != 1 {
+		t.Errorf("got %d requests for receipts on the first page, want 1", requests)
 	}
 }

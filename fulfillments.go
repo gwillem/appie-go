@@ -134,6 +134,11 @@ fragment FullOrderFulfillment on Fulfillment {
   orderId
   closingDateTime
   cancellable
+  totalPrice {
+    totalPrice {
+      amount
+    }
+  }
   delivery {
     slot {
       date
@@ -152,13 +157,18 @@ fragment FullOrderFulfillment on Fulfillment {
       street
     }
   }
-  costOverview {
-    invoiceId
-  }
   reopenable
   orderLines(sortType: TAXONOMY) {
     __typename
     ...OrderLineFragment
+  }
+}`
+
+const fetchInvoiceIDQuery = `query FetchOrderInvoice($orderId: Int!) {
+  orderFulfillment(orderId: $orderId) {
+    costOverview {
+      invoiceId
+    }
   }
 }`
 
@@ -192,7 +202,12 @@ type fulfillmentDetailGQLResponse struct {
 		ClosingDateTime string `json:"closingDateTime"`
 		Cancellable     bool   `json:"cancellable"`
 		Reopenable      bool   `json:"reopenable"`
-		Delivery        struct {
+		TotalPrice      struct {
+			TotalPrice struct {
+				Amount float64 `json:"amount"`
+			} `json:"totalPrice"`
+		} `json:"totalPrice"`
+		Delivery struct {
 			Slot struct {
 				Date      string `json:"date"`
 				StartTime string `json:"startTime"`
@@ -210,10 +225,6 @@ type fulfillmentDetailGQLResponse struct {
 				Street           string `json:"street"`
 			} `json:"address"`
 		} `json:"delivery"`
-		// CostOverview sometimes is nil for orders, so we specify it as a pointer to allow it to be missing.
-		CostOverview *struct {
-			InvoiceID string `json:"invoiceId"`
-		} `json:"costOverview"`
 		OrderLines []struct {
 			Quantity          int `json:"quantity"`
 			AllocatedQuantity int `json:"allocatedQuantity"`
@@ -320,6 +331,8 @@ func (c *Client) GetFulfillmentDetail(ctx context.Context, orderID int) (*Fulfil
 		ClosingDateTime: r.ClosingDateTime,
 		Cancellable:     r.Cancellable,
 		Reopenable:      r.Reopenable,
+		TotalPrice:      r.TotalPrice.TotalPrice.Amount,
+		OrderLines:      make([]OrderLine, 0, len(r.OrderLines)),
 		Delivery: FulfillmentDelivery{
 			Status: r.Delivery.Status,
 			Method: r.Delivery.Method,
@@ -338,8 +351,14 @@ func (c *Client) GetFulfillmentDetail(ctx context.Context, orderID int) (*Fulfil
 			},
 		},
 	}
-	if r.CostOverview != nil {
-		detail.InvoiceID = r.CostOverview.InvoiceID
+	// Requested separately, because the API fails the whole query for orders
+	// without costs, such as cancelled ones.
+	if r.Delivery.Status == string(FulfillmentDelivered) {
+		invoiceID, err := c.getInvoiceID(ctx, orderID)
+		if err != nil {
+			return nil, err
+		}
+		detail.InvoiceID = invoiceID
 	}
 
 	for _, ol := range r.OrderLines {
@@ -373,6 +392,24 @@ func (c *Client) GetFulfillmentDetail(ctx context.Context, orderID int) (*Fulfil
 	}
 
 	return detail, nil
+}
+
+func (c *Client) getInvoiceID(ctx context.Context, orderID int) (string, error) {
+	var resp struct {
+		OrderFulfillment struct {
+			// Can be null, also for delivered orders.
+			CostOverview *struct {
+				InvoiceID string `json:"invoiceId"`
+			} `json:"costOverview"`
+		} `json:"orderFulfillment"`
+	}
+	if err := c.DoGraphQL(ctx, fetchInvoiceIDQuery, map[string]any{"orderId": orderID}, &resp); err != nil {
+		return "", fmt.Errorf("get order invoice failed: %w", err)
+	}
+	if resp.OrderFulfillment.CostOverview == nil {
+		return "", nil
+	}
+	return resp.OrderFulfillment.CostOverview.InvoiceID, nil
 }
 
 // GetOrderHistory is a convenience wrapper for GetFulfillments with status CLOSED.

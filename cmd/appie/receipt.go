@@ -35,19 +35,22 @@ func (cmd *receiptCommand) Execute(args []string) error {
 }
 
 func listReceipts(ctx context.Context, client *appie.Client, n int) error {
-	receipts, err := client.GetReceipts(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get receipts: %w", err)
-	}
-
-	if len(receipts) == 0 {
-		fmt.Println("No receipts found")
+	if n <= 0 {
 		return nil
 	}
 
-	limit := min(n, len(receipts))
-	for _, r := range receipts[:limit] {
+	count := 0
+	for r, err := range client.Receipts(ctx) {
+		if err != nil {
+			return fmt.Errorf("failed to get receipts: %w", err)
+		}
 		fmt.Printf("%-20s %s %6.2f\n", r.TransactionID, trimMillis(r.Date), r.TotalAmount)
+		if count++; count == n {
+			break
+		}
+	}
+	if count == 0 {
+		fmt.Println("No receipts found")
 	}
 
 	return nil
@@ -94,7 +97,7 @@ func (cmd *receiptPDFCommand) Execute(args []string) error {
 	if out == "" {
 		out = id + ".pdf"
 	}
-	if err := os.WriteFile(out, data, 0644); err != nil {
+	if err := os.WriteFile(out, data, 0o644); err != nil {
 		return fmt.Errorf("write pdf: %w", err)
 	}
 	fmt.Printf("Saved %s (%d bytes)\n", out, len(data))
@@ -102,15 +105,13 @@ func (cmd *receiptPDFCommand) Execute(args []string) error {
 }
 
 func showReceipt(ctx context.Context, client *appie.Client, id string) error {
-	receipts, err := client.GetReceipts(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get receipts: %w", err)
-	}
-
 	var meta *appie.Receipt
-	for i, r := range receipts {
+	for r, err := range client.Receipts(ctx) {
+		if err != nil {
+			return fmt.Errorf("failed to get receipts: %w", err)
+		}
 		if r.TransactionID == id {
-			meta = &receipts[i]
+			meta = &r
 			break
 		}
 	}

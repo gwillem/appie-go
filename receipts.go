@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"iter"
 	"strings"
 )
 
@@ -98,32 +99,51 @@ type posReceiptDetailsResponse struct {
 
 const receiptsPageSize = 100
 
-// GetReceipts retrieves all in-store receipts (kassabonnen) for the authenticated user.
-// It paginates automatically using pages of 100 until the API returns a partial page.
-func (c *Client) GetReceipts(ctx context.Context) ([]Receipt, error) {
-	var receipts []Receipt
-	for offset := 0; ; offset += receiptsPageSize {
-		vars := map[string]any{
-			"offset": offset,
-			"limit":  receiptsPageSize,
-		}
-		var resp posReceiptsResponse
-		if err := c.DoGraphQL(ctx, fetchPosReceiptsQuery, vars, &resp); err != nil {
-			return nil, fmt.Errorf("get receipts failed: %w", err)
-		}
-		page := resp.PosReceiptsPage.PosReceipts
-		for _, r := range page {
-			receipts = append(receipts, Receipt{
-				TransactionID: r.ID,
-				Date:          r.DateTime,
-				TotalAmount:   r.TotalAmount.Amount,
-			})
-		}
-		if len(page) < receiptsPageSize {
-			break
+// Receipts iterates over the in-store receipts (kassabonnen) of the authenticated
+// user, newest first. Pages are fetched as needed, so stop early if you only need
+// recent receipts. After an error the iteration ends.
+func (c *Client) Receipts(ctx context.Context) iter.Seq2[Receipt, error] {
+	return func(yield func(Receipt, error) bool) {
+		// A receipt added between two requests shifts the pages, so skip repeats.
+		seen := map[string]bool{}
+		for offset := 0; ; offset += receiptsPageSize {
+			vars := map[string]any{
+				"offset": offset,
+				"limit":  receiptsPageSize,
+			}
+			var resp posReceiptsResponse
+			if err := c.DoGraphQL(ctx, fetchPosReceiptsQuery, vars, &resp); err != nil {
+				yield(Receipt{}, fmt.Errorf("get receipts failed: %w", err))
+				return
+			}
+			page := resp.PosReceiptsPage.PosReceipts
+			before := len(seen)
+			for _, r := range page {
+				if seen[r.ID] {
+					continue
+				}
+				seen[r.ID] = true
+				if !yield(Receipt{TransactionID: r.ID, Date: r.DateTime, TotalAmount: r.TotalAmount.Amount}, nil) {
+					return
+				}
+			}
+			if len(page) < receiptsPageSize || len(seen) == before {
+				return
+			}
 		}
 	}
+}
 
+// GetReceipts retrieves all in-store receipts (kassabonnen) for the authenticated user.
+// Use Receipts to fetch only the most recent ones.
+func (c *Client) GetReceipts(ctx context.Context) ([]Receipt, error) {
+	receipts := []Receipt{}
+	for r, err := range c.Receipts(ctx) {
+		if err != nil {
+			return nil, err
+		}
+		receipts = append(receipts, r)
+	}
 	return receipts, nil
 }
 

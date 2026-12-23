@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 
 	appie "github.com/gwillem/appie-go"
@@ -50,5 +52,38 @@ func TestHasFulfillmentDetail(t *testing.T) {
 		if got := hasFulfillmentDetail(&appie.Fulfillment{Status: status}); got != want {
 			t.Errorf("%s: got %v, want %v", status, got, want)
 		}
+	}
+}
+
+func TestPrintFulfillmentDetail(t *testing.T) {
+	product := &appie.OrderLineProduct{ID: 1, Title: "Melk", CurrentPrice: 3}
+	render := func(d *appie.FulfillmentDetail) string {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := printFulfillmentDetail(&buf, d); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(strings.Fields(buf.String()), " ")
+	}
+
+	delivered := &appie.FulfillmentDetail{OrderID: 7, ClosingDateTime: "2025-04-14T22:59:00Z", TotalPrice: 6}
+	delivered.Delivery.Status = "DELIVERED"
+	delivered.OrderLines = []appie.OrderLine{
+		{Quantity: 4, AllocatedQuantity: 3, Product: product},
+		{Quantity: 2, AllocatedQuantity: 2},
+	}
+	got := render(delivered)
+	for _, want := range []string{"Order 7 DELIVERED", "3/4 9.00", "(product no longer available) 2", "- 3.00 bonus", "2 items 6.00"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("delivered: missing %q in %q", want, got)
+		}
+	}
+
+	open := &appie.FulfillmentDetail{OrderID: 8, ClosingDateTime: "2025-04-14T22:59:00Z"}
+	open.Delivery.Status = "SUBMITTED_WITH_SHORTREC_ETA"
+	open.OrderLines = []appie.OrderLine{{Quantity: 2, Product: product}}
+	got = render(open)
+	if strings.Contains(got, "closed") || !strings.Contains(got, "Melk 2 6.00") || !strings.Contains(got, "1 items 6.00") {
+		t.Errorf("open: got %q", got)
 	}
 }

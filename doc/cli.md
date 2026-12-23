@@ -25,6 +25,8 @@ appie <noun> remove <id> <product-id>      Remove a product from an order or lis
 - IDs must be specified in full (order IDs are integers, list IDs are UUIDs).
 - `<product>` can be a numeric product ID or a search term (resolved to a single match).
 - Unexpected arguments are an error.
+- When `-n/--limit` cuts off a list, a message on stderr says so.
+- Exit codes: 0 ok (also for an empty list), 1 error, 3 not found, 4 not logged in.
 - Commands that read data (`list`, `show`, `search`) take `--json`. It prints a JSON array for `list` and `search` and one object for `show`, with the field names of the Go types in `types.go` and `koopjes.go`. An empty result is `[]`. `order show` leaves out `cancellable`, `discount` and `totalPrice` when AH does not return them, and `allocatedQuantity` only has a meaning for delivered orders.
 
 ```
@@ -103,19 +105,18 @@ Download a receipt as PDF.
 
 ### `order`
 
-#### `order list [--open] [--closed] [--all] [-n NUM]`
+#### `order list [--status open|closed] [--all] [-n NUM]`
 
 List orders. Defaults to open orders.
 
 ```
-      --open         Show open orders (default)
-      --closed       Show closed/delivered orders
-      --all          Show both open and closed
+      --status STATUS    Show open (default) or closed orders. Closed is delivered or cancelled
+      --all              Show both open and closed
   -n, --limit NUM    Number of orders to show (default: 25)
 ```
 
 ```
-$ appie order list --closed -n 5
+$ appie order list --status closed -n 5
   Order      Status     Delivery                              Total
   1234500  DELIVERED  dinsdag 1 april 2025  18:00-20:00      63.40
   1234520  DELIVERED  dinsdag 8 april 2025  08:00-10:00      91.10
@@ -137,19 +138,19 @@ Invoice:  1234500-00456
   ...
 ```
 
-#### `order add <order-id> <product> [-n quantity]`
+#### `order add <order-id> <product> [-q NUM]`
 
 Add a product to an order. `<product>` can be a numeric product ID or a search term. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. If the change fails, a submitted order is put back to its submitted state. Orders past their cut-off time are refused.
 
 ```
-  -n, --quantity NUM    Quantity to add (default: 1)
+  -q, --quantity NUM    Quantity to add (default: 1)
 ```
 
 ```
 $ appie order add 1234567 371880
 Added 1x 371880 to order 1234567
 
-$ appie order add 1234567 371880 -n 3
+$ appie order add 1234567 371880 -q 3
 Added 3x 371880 to order 1234567
 
 $ appie order add 1234567 "halfvolle melk"
@@ -215,12 +216,12 @@ Boodschappen (2 items)
   371880  AH Pindakaas naturel  600 g  2  €3.59
 ```
 
-#### `shoplist add <list-id> <product> [-n quantity]`
+#### `shoplist add <list-id> <product> [-q NUM]`
 
 Add a product to a list. `<product>` can be a numeric product ID or a search term. It will overwrite any existing product quantities.
 
 ```
-  -n, --quantity NUM    Quantity to add (default: 1)
+  -q, --quantity NUM    Quantity to add (default: 1)
 ```
 
 ```

@@ -21,12 +21,18 @@ func TestSearchProductsFiltered(t *testing.T) {
 
 		json.NewEncoder(w).Encode(searchResponse{
 			Products: []productResponse{
-				{WebshopID: 123, Title: "AH Kaas", Brand: "AH", MainCategory: "Kaas", SalesUnitSize: "200 g",
-					CurrentPrice: 2.99, PriceBeforeBonus: 3.49, IsBonus: true, BonusMechanism: "2 VOOR 5.50", IsOrderable: true},
-				{WebshopID: 456, Title: "Old Amsterdam", Brand: "Old Amsterdam", MainCategory: "Kaas", SalesUnitSize: "300 g",
-					CurrentPrice: 5.99, PriceBeforeBonus: 5.99, IsBonus: false, IsOrderable: true},
-				{WebshopID: 789, Title: "AH Belegen", Brand: "AH", MainCategory: "Kaas", SalesUnitSize: "250 g",
-					CurrentPrice: 4.49, PriceBeforeBonus: 4.99, IsBonus: true, BonusMechanism: "25% KORTING", IsOrderable: true},
+				{
+					WebshopID: 123, Title: "AH Kaas", Brand: "AH", MainCategory: "Kaas", SalesUnitSize: "200 g",
+					CurrentPrice: 2.99, PriceBeforeBonus: 3.49, IsBonus: true, BonusMechanism: "2 VOOR 5.50", IsOrderable: true,
+				},
+				{
+					WebshopID: 456, Title: "Old Amsterdam", Brand: "Old Amsterdam", MainCategory: "Kaas", SalesUnitSize: "300 g",
+					CurrentPrice: 5.99, PriceBeforeBonus: 5.99, IsBonus: false, IsOrderable: true,
+				},
+				{
+					WebshopID: 789, Title: "AH Belegen", Brand: "AH", MainCategory: "Kaas", SalesUnitSize: "250 g",
+					CurrentPrice: 4.49, PriceBeforeBonus: 4.99, IsBonus: true, BonusMechanism: "25% KORTING", IsOrderable: true,
+				},
 			},
 		})
 	}))

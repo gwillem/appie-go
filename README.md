@@ -138,7 +138,7 @@ appie receipt download <transaction-id> # save as PDF
 
 # Orders
 appie order list                       # list open orders
-appie order list --closed [-n 25]      # show last 25 delivered orders
+appie order list --status closed       # show delivered and cancelled orders
 appie order list --all                 # show open + closed orders
 appie order show <order-id>            # show order contents
 appie order add <order-id> <product>   # add product (by ID or search term)

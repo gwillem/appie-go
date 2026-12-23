@@ -28,7 +28,7 @@ func (cmd *koopjeListCommand) Execute(args []string) error {
 		return fmt.Errorf("store search failed: %w", err)
 	}
 	if len(stores) == 0 {
-		return fmt.Errorf("no stores found near %q", cmd.PostalCode)
+		return fmt.Errorf("store near %q %w", cmd.PostalCode, appie.ErrNotFound)
 	}
 
 	store := stores[0]

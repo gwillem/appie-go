@@ -55,7 +55,7 @@ func findList(lists []appie.ShoppingList, id string) (*appie.ShoppingList, error
 			return &lists[i], nil
 		}
 	}
-	return nil, fmt.Errorf("list %q not found", id)
+	return nil, fmt.Errorf("list %q %w", id, appie.ErrNotFound)
 }
 
 // show subcommand
@@ -151,7 +151,7 @@ type shoppingListAddCommand struct {
 		ListID  string `positional-arg-name:"list-id" required:"true"`
 		Product string `positional-arg-name:"product" required:"true"`
 	} `positional-args:"yes"`
-	Quantity int `short:"n" long:"quantity" default:"1" description:"Quantity to add"`
+	Quantity int `short:"q" long:"quantity" default:"1" description:"Quantity to add"`
 }
 
 func (cmd *shoppingListAddCommand) Execute(args []string) error {
@@ -181,7 +181,7 @@ func (cmd *shoppingListAddCommand) Execute(args []string) error {
 			return fmt.Errorf("search failed: %w", err)
 		}
 		if len(products) == 0 {
-			return fmt.Errorf("no products found for %q", product)
+			return fmt.Errorf("product %q %w", product, appie.ErrNotFound)
 		}
 		if len(products) > 1 {
 			printProducts(products)

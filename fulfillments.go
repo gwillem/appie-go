@@ -2,7 +2,6 @@ package appie
 
 import (
 	"context"
-	"errors"
 	"fmt"
 )
 
@@ -27,8 +26,8 @@ const (
 )
 
 // ErrOrderNotFound is returned by GetFulfillmentDetail for an order that is
-// unknown or has not been submitted.
-var ErrOrderNotFound = errors.New("order not found")
+// unknown or has not been submitted. It wraps ErrNotFound.
+var ErrOrderNotFound = fmt.Errorf("order %w", ErrNotFound)
 
 // FulfillmentOption configures a GetFulfillments call.
 type FulfillmentOption func(*fulfillmentQuery)

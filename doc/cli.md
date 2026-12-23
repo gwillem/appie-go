@@ -149,7 +149,7 @@ Invoice:  1234500-00456
 
 #### `order add <order-id> <product> [-n quantity]`
 
-Add a product to an order. `<product>` can be a numeric product ID or a search term. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. Orders past their cut-off time are refused.
+Add a product to an order. `<product>` can be a numeric product ID or a search term. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. If the change fails, a submitted order is put back to its submitted state. Orders past their cut-off time are refused.
 
 ```
   -n, --quantity NUM    Quantity to add (default: 1)
@@ -177,7 +177,7 @@ multiple matches for "hagelslag puur", specify product ID
 
 #### `order remove <order-id> <product-id>`
 
-Remove a product from an order. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. Orders past their cut-off time are refused.
+Remove a product from an order. The order is reopened, and `appie` cannot submit it: submit it again in the AH app. If the change fails, a submitted order is put back to its submitted state. Orders past their cut-off time are refused.
 
 ```
 $ appie order remove 1234567 371880

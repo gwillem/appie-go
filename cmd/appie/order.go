@@ -24,6 +24,9 @@ type orderCommand struct {
 
 func (cmd *orderCommand) Execute(args []string) error {
 	if len(args) > 0 {
+		if _, err := strconv.Atoi(args[0]); err != nil {
+			return fmt.Errorf("unknown command %q, see: appie order --help", args[0])
+		}
 		return fmt.Errorf("unknown argument %q, did you mean: appie order show %s", args[0], args[0])
 	}
 	ctx, client, err := orderSetup()
@@ -80,35 +83,40 @@ func findFulfillment(fulfillments []appie.Fulfillment, orderID string) *appie.Fu
 	return nil
 }
 
-// ensureOrderOpen checks that orderID is an open order before its cut-off, reopens
-// it if needed, and sets it as the client's active order. appie cannot submit an
-// order, so it tells the user on stderr to do that.
-func ensureOrderOpen(ctx context.Context, stderr io.Writer, client *appie.Client, fulfillments []appie.Fulfillment, orderID int) error {
-	var found *appie.Fulfillment
-	for i, f := range fulfillments {
-		if f.OrderID == orderID {
-			found = &fulfillments[i]
-			break
-		}
-	}
-
+// changeOrder runs change on an open order before its cut-off, and reopens the order
+// first if needed. appie cannot submit an order, so it tells the user on stderr to
+// do that. If change fails, an order that was reopened here is reverted.
+func changeOrder(ctx context.Context, stderr io.Writer, client *appie.Client, fulfillments []appie.Fulfillment, orderID int, change func() error) error {
+	found := findFulfillment(fulfillments, strconv.Itoa(orderID))
 	if found == nil {
 		return fmt.Errorf("order %d not found in open orders", orderID)
 	}
-
 	if found.IsAfterCutOff {
 		return fmt.Errorf("order %d can no longer be changed (closed at %s)", orderID, found.ClosingDateTime)
 	}
 
-	if found.Status != string(appie.FulfillmentReopened) {
+	reopen := found.Status != string(appie.FulfillmentReopened)
+	if reopen {
 		if err := client.ReopenOrder(ctx, orderID); err != nil {
 			return fmt.Errorf("failed to reopen order: %w", err)
 		}
 	}
-	fmt.Fprintf(stderr, "Order %d is reopened (was %s). Submit it again in the AH app, and check there that your change was saved.\n", orderID, found.Status) //nolint:errcheck
-
 	client.SetOrderID(orderID)
-	return nil
+
+	err := change()
+	if err != nil && reopen {
+		// Also after Ctrl-C, because a reopened order is not submitted.
+		revertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		revertErr := client.RevertOrder(revertCtx, orderID)
+		if revertErr == nil {
+			fmt.Fprintf(stderr, "Order %d is back to its submitted state.\n", orderID) //nolint:errcheck
+			return err
+		}
+		err = errors.Join(err, revertErr)
+	}
+	fmt.Fprintf(stderr, "Order %d is reopened. Submit it again in the AH app, and check there which changes were saved.\n", orderID) //nolint:errcheck
+	return err
 }
 
 func printOrder(order *appie.Order, f *appie.Fulfillment) error {
@@ -403,11 +411,11 @@ func (cmd *orderAddCommand) Execute(args []string) error {
 		fmt.Printf("Found: %s\n", products[0].Title)
 	}
 
-	// Last, so a failed product search does not leave the order reopened.
-	if err := ensureOrderOpen(ctx, os.Stderr, client, fulfillments, orderID); err != nil {
-		return err
-	}
-	if err := client.AddToOrder(ctx, []appie.OrderItem{{ProductID: productID, Quantity: qty}}); err != nil {
+	// Last, so a failed product search does not reopen the order.
+	err = changeOrder(ctx, os.Stderr, client, fulfillments, orderID, func() error {
+		return client.AddToOrder(ctx, []appie.OrderItem{{ProductID: productID, Quantity: qty}})
+	})
+	if err != nil {
 		return err
 	}
 
@@ -436,12 +444,11 @@ func (cmd *orderRemoveCommand) Execute(args []string) error {
 	}
 
 	orderID := cmd.Args.OrderID
-	if err := ensureOrderOpen(ctx, os.Stderr, client, fulfillments, orderID); err != nil {
-		return err
-	}
-
 	productID := cmd.Args.ProductID
-	if err := client.RemoveFromOrder(ctx, productID); err != nil {
+	err = changeOrder(ctx, os.Stderr, client, fulfillments, orderID, func() error {
+		return client.RemoveFromOrder(ctx, productID)
+	})
+	if err != nil {
 		return err
 	}
 

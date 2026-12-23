@@ -52,6 +52,17 @@ func TestRunCommandLine(t *testing.T) {
 		{"search kaas", 1, "", "Unknown command `search'"},
 		{"product search oude kaas", 1, "", `unexpected argument "kaas"`},
 
+		// Read commands take --json, other commands do not.
+		{"order list --json", 1, "", notRun},
+		{"order show 1 --json", 1, "", notRun},
+		{"receipt list --json", 1, "", notRun},
+		{"receipt show x --json", 1, "", notRun},
+		{"shoplist list --json", 1, "", notRun},
+		{"shoplist show a --json", 1, "", notRun},
+		{"product search kaas --json", 1, "", notRun},
+		{"koopje list --postcode 3521GZ --json", 1, "", notRun},
+		{"order add 1 2 --json", 1, "", "unknown flag `json'"},
+
 		// Valid commands reach their handler.
 		{"order list -n 3", 1, "", notRun},
 		{"order list --limit 3", 1, "", notRun},

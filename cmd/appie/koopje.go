@@ -14,6 +14,7 @@ type koopjeCommand struct {
 
 type koopjeListCommand struct {
 	PostalCode string `long:"postcode" required:"true" description:"Postal code (e.g. 3521GZ)"`
+	JSON       bool   `long:"json" description:"Output JSON"`
 }
 
 func (cmd *koopjeListCommand) Execute(args []string) error {
@@ -39,6 +40,9 @@ func (cmd *koopjeListCommand) Execute(args []string) error {
 		return fmt.Errorf("failed to get bargains: %w", err)
 	}
 
+	if cmd.JSON {
+		return printJSON(os.Stdout, bargains)
+	}
 	if len(bargains) == 0 {
 		fmt.Println("No bargains available at this store right now.")
 		return nil

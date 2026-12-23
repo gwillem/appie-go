@@ -149,6 +149,9 @@ appie shoplist list                    # list all shopping lists
 appie shoplist show <list-id>          # show items in a list
 appie shoplist add <list-id> <product> # add product (by ID or search term)
 appie shoplist remove <list-id> <product-id> # remove product
+
+# JSON output, for every list, show and search command
+appie order list --json | jq '.[].orderId'
 ```
 
 Config is stored at `~/.config/appie/config.json` (or `$XDG_CONFIG_HOME/appie/config.json`). Override with `-c`.

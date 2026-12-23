@@ -157,9 +157,9 @@ type ShoppingList struct {
 	// Name is the user-defined list name.
 	Name string `json:"name,omitempty"`
 	// ItemCount is the number of items in the list.
-	ItemCount int `json:"itemCount,omitempty"`
+	ItemCount int `json:"itemCount"`
 	// Items contains the list items (may not always be populated).
-	Items []ListItem `json:"items,omitempty"`
+	Items []ListItem `json:"items,omitzero"`
 }
 
 // ListItem represents an item in a shopping list. Items can be either

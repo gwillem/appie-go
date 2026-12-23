@@ -20,6 +20,7 @@ type productSearchCommand struct {
 	} `positional-args:"yes"`
 	Limit int  `short:"n" long:"limit" default:"20" description:"Max number of results"`
 	Bonus bool `long:"bonus" description:"Only show products on bonus/promotion"`
+	JSON  bool `long:"json" description:"Output JSON"`
 }
 
 func (cmd *productSearchCommand) Execute(args []string) error {
@@ -36,8 +37,12 @@ func (cmd *productSearchCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("search failed: %w", err)
 	}
+	if cmd.JSON {
+		return printJSON(os.Stdout, products)
+	}
 	if len(products) == 0 {
-		return fmt.Errorf("no products found for %q", cmd.Args.Query)
+		fmt.Println("No products found")
+		return nil
 	}
 
 	printProducts(products)

@@ -18,7 +18,9 @@ type shoppingListCommand struct {
 
 // list subcommand
 
-type shoppingListListCommand struct{}
+type shoppingListListCommand struct {
+	JSON bool `long:"json" description:"Output JSON"`
+}
 
 func (cmd *shoppingListListCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
@@ -31,6 +33,9 @@ func (cmd *shoppingListListCommand) Execute(args []string) error {
 		return fmt.Errorf("failed to get shopping lists: %w", err)
 	}
 
+	if cmd.JSON {
+		return printJSON(os.Stdout, lists)
+	}
 	if len(lists) == 0 {
 		fmt.Println("No shopping lists")
 		return nil
@@ -56,6 +61,7 @@ func findList(lists []appie.ShoppingList, id string) (*appie.ShoppingList, error
 // show subcommand
 
 type shoppingListShowCommand struct {
+	JSON bool `long:"json" description:"Output JSON"`
 	Args struct {
 		ListID string `positional-arg-name:"list-id" required:"true"`
 	} `positional-args:"yes"`
@@ -82,13 +88,6 @@ func (cmd *shoppingListShowCommand) Execute(args []string) error {
 		return fmt.Errorf("failed to get list items: %w", err)
 	}
 
-	fmt.Printf("%s (%d items)\n\n", list.Name, len(items))
-
-	if len(items) == 0 {
-		fmt.Println("No items")
-		return nil
-	}
-
 	// Enrich items with product details
 	var productIDs []int
 	for _, item := range items {
@@ -108,9 +107,25 @@ func (cmd *shoppingListShowCommand) Execute(args []string) error {
 		}
 	}
 
+	for i := range items {
+		items[i].Product = products[items[i].ProductID]
+	}
+
+	if cmd.JSON {
+		list.ItemCount, list.Items = len(items), items
+		return printJSON(os.Stdout, list)
+	}
+
+	fmt.Printf("%s (%d items)\n\n", list.Name, len(items))
+
+	if len(items) == 0 {
+		fmt.Println("No items")
+		return nil
+	}
+
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, item := range items {
-		p := products[item.ProductID]
+		p := item.Product
 		title := item.Name
 		unitSize := ""
 		price := ""

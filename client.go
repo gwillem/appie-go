@@ -407,9 +407,9 @@ func (c *Client) DoRequest(ctx context.Context, method, path string, body, resul
 	if resp.StatusCode >= 400 {
 		var apiErr apiError
 		if json.Unmarshal(respBody, &apiErr) == nil && (apiErr.Code != "" || apiErr.Message != "") {
-			return &apiErr
+			return &statusError{&apiErr, resp.StatusCode}
 		}
-		return fmt.Errorf("API error: %d %s", resp.StatusCode, string(respBody))
+		return &statusError{fmt.Errorf("API error: %d %s", resp.StatusCode, string(respBody)), resp.StatusCode}
 	}
 
 	if result != nil && len(respBody) > 0 {

@@ -232,7 +232,7 @@ func (c *Client) GetProduct(ctx context.Context, productID int) (*Product, error
 		return nil, fmt.Errorf("get product failed: %w", err)
 	}
 	if result.Product == nil {
-		return nil, fmt.Errorf("get product failed: product %d not found", productID)
+		return nil, fmt.Errorf("get product failed: product %d %w", productID, ErrNotFound)
 	}
 
 	product := result.toProduct()

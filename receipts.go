@@ -160,7 +160,7 @@ func (c *Client) GetReceipt(ctx context.Context, id string) (*Receipt, error) {
 
 	details := resp.PosReceiptDetails
 	if details.ID == "" {
-		return nil, fmt.Errorf("receipt %q not found", id)
+		return nil, fmt.Errorf("receipt %q %w", id, ErrNotFound)
 	}
 	items := make([]ReceiptItem, 0, len(details.Products))
 	for _, p := range details.Products {

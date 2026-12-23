@@ -158,6 +158,9 @@ func (c *Client) GetOrderDetails(ctx context.Context, orderID int) (*Order, erro
 
 	var result orderDetailsResponse
 	if err := c.DoRequest(ctx, http.MethodGet, path, nil, &result); err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			err = ErrOrderNotFound
+		}
 		return nil, fmt.Errorf("get order details failed: %w", err)
 	}
 

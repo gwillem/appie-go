@@ -18,9 +18,9 @@ type productSearchCommand struct {
 	Args struct {
 		Query string `positional-arg-name:"query" required:"true"`
 	} `positional-args:"yes"`
-	Limit int  `short:"n" long:"limit" default:"20" description:"Max number of results"`
-	Bonus bool `long:"bonus" description:"Only show products on bonus/promotion"`
-	JSON  bool `long:"json" description:"Output JSON"`
+	Limit limitFlag `short:"n" long:"limit" default:"20" description:"Max number of results"`
+	Bonus bool      `long:"bonus" description:"Only show products on bonus/promotion"`
+	JSON  bool      `long:"json" description:"Output JSON"`
 }
 
 func (cmd *productSearchCommand) Execute(args []string) error {
@@ -31,12 +31,14 @@ func (cmd *productSearchCommand) Execute(args []string) error {
 
 	products, err := client.SearchProductsFiltered(ctx, appie.SearchOptions{
 		Query: cmd.Args.Query,
-		Limit: cmd.Limit,
+		Limit: int(cmd.Limit) + 1,
 		Bonus: cmd.Bonus,
 	})
 	if err != nil {
 		return fmt.Errorf("search failed: %w", err)
 	}
+	products, notice := limitTo(os.Stderr, products, cmd.Limit)
+	defer notice()
 	sortByPrice(products)
 	if cmd.JSON {
 		return printJSON(os.Stdout, products)

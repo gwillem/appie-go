@@ -96,7 +96,7 @@ func (c *Client) GetShoppingListItems(ctx context.Context, listID string) ([]Lis
 
 	// Check the ID: callers delete and order based on these items.
 	if len(arrResult.FavoriteListV2) == 0 || !strings.EqualFold(arrResult.FavoriteListV2[0].ID, listID) {
-		return nil, fmt.Errorf("list %q not found", listID)
+		return nil, fmt.Errorf("list %q %w", listID, ErrNotFound)
 	}
 
 	raw := arrResult.FavoriteListV2[0].Items
@@ -225,7 +225,7 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 	}
 
 	if len(itemIDs) == 0 {
-		return fmt.Errorf("none of the specified products found in list")
+		return fmt.Errorf("product %w in list %q", ErrNotFound, listID)
 	}
 
 	return c.deleteFavoriteListItems(ctx, listID, itemIDs)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -26,8 +27,8 @@ type receiptCommand struct {
 // list subcommand
 
 type receiptListCommand struct {
-	Limit int  `short:"n" long:"limit" default:"20" description:"Number of receipts to show"`
-	JSON  bool `long:"json" description:"Output JSON"`
+	Limit limitFlag `short:"n" long:"limit" default:"20" description:"Number of receipts to show"`
+	JSON  bool      `long:"json" description:"Output JSON"`
 }
 
 func (cmd *receiptListCommand) Execute(args []string) error {
@@ -38,37 +39,52 @@ func (cmd *receiptListCommand) Execute(args []string) error {
 	return listReceipts(ctx, client, cmd.Limit, cmd.JSON)
 }
 
-func listReceipts(ctx context.Context, client *appie.Client, n int, asJSON bool) error {
-	receipts := []appie.Receipt{}
-	if n <= 0 {
-		if asJSON {
-			return printJSON(os.Stdout, receipts)
-		}
-		return nil
-	}
-
-	count := 0
+func listReceipts(ctx context.Context, client *appie.Client, limit limitFlag, asJSON bool) error {
+	var receipts []appie.Receipt
 	for r, err := range client.Receipts(ctx) {
 		if err != nil {
 			return fmt.Errorf("failed to get receipts: %w", err)
 		}
-		if asJSON {
-			receipts = append(receipts, r)
-		} else {
-			fmt.Printf("%-20s %s %6.2f\n", r.TransactionID, trimMillis(r.Date), r.TotalAmount)
-		}
-		if count++; count == n {
+		if receipts = append(receipts, r); len(receipts) > int(limit) {
 			break
 		}
 	}
+	receipts, notice := limitTo(os.Stderr, receipts, limit)
+	defer notice()
+
 	if asJSON {
 		return printJSON(os.Stdout, receipts)
 	}
-	if count == 0 {
+	if len(receipts) == 0 {
 		fmt.Println("No receipts found")
+		return nil
 	}
-
+	for _, r := range receipts {
+		fmt.Printf("%-20s %s %6.2f\n", r.TransactionID, trimMillis(r.Date), r.TotalAmount)
+	}
 	return nil
+}
+
+// findReceipt looks up a receipt in the list, which has its date and total.
+func findReceipt(ctx context.Context, client *appie.Client, id string) (appie.Receipt, error) {
+	for r, err := range client.Receipts(ctx) {
+		if err != nil {
+			return r, err
+		}
+		if r.TransactionID == id {
+			return r, nil
+		}
+	}
+	return appie.Receipt{}, fmt.Errorf("receipt %q %w", id, appie.ErrNotFound)
+}
+
+// receiptError returns a not found error instead of err if the receipt is not in
+// the list, because AH gives no reason when a request for a receipt fails.
+func receiptError(ctx context.Context, client *appie.Client, id string, err error) error {
+	if _, findErr := findReceipt(ctx, client, id); errors.Is(findErr, appie.ErrNotFound) {
+		return findErr
+	}
+	return err
 }
 
 // show subcommand
@@ -106,7 +122,7 @@ func (cmd *receiptDownloadCommand) Execute(args []string) error {
 	id := cmd.Args.TransactionID
 	data, err := client.GetReceiptPDF(ctx, id)
 	if err != nil {
-		return err
+		return receiptError(ctx, client, id, err)
 	}
 
 	out := cmd.Output
@@ -123,22 +139,17 @@ func (cmd *receiptDownloadCommand) Execute(args []string) error {
 func showReceipt(ctx context.Context, client *appie.Client, id string, asJSON bool) error {
 	receipt, err := client.GetReceipt(ctx, id)
 	if err != nil {
-		return fmt.Errorf("failed to get receipt: %w", err)
+		return receiptError(ctx, client, id, fmt.Errorf("failed to get receipt: %w", err))
 	}
 
 	// The receipt itself has no date and total, so look them up in the list.
 	for _, p := range receipt.Payments {
 		receipt.TotalAmount += p.Amount
 	}
-	for r, err := range client.Receipts(ctx) {
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to look up the receipt date and total: %v\n", err)
-			break
-		}
-		if r.TransactionID == id {
-			receipt.Date, receipt.TotalAmount = r.Date, r.TotalAmount
-			break
-		}
+	if r, err := findReceipt(ctx, client, id); err != nil {
+		fmt.Fprintf(os.Stderr, "failed to look up the receipt date and total: %v\n", err)
+	} else {
+		receipt.Date, receipt.TotalAmount = r.Date, r.TotalAmount
 	}
 	if asJSON {
 		return printJSON(os.Stdout, receipt)

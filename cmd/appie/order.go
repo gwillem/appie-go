@@ -64,7 +64,7 @@ func findFulfillment(fulfillments []appie.Fulfillment, orderID string) *appie.Fu
 func changeOrder(ctx context.Context, stderr io.Writer, client *appie.Client, fulfillments []appie.Fulfillment, orderID int, change func() error) error {
 	found := findFulfillment(fulfillments, strconv.Itoa(orderID))
 	if found == nil {
-		return fmt.Errorf("order %d not found in open orders", orderID)
+		return fmt.Errorf("open order %d %w", orderID, appie.ErrNotFound)
 	}
 	if found.IsAfterCutOff {
 		return fmt.Errorf("order %d can no longer be changed (closed at %s)", orderID, found.ClosingDateTime)
@@ -199,22 +199,15 @@ func printOrder(order *appie.Order, f *appie.Fulfillment) error {
 // list subcommand
 
 type orderListCommand struct {
-	Open   bool `long:"open" description:"Show open orders (default)"`
-	Closed bool `long:"closed" description:"Show closed/delivered orders"`
-	All    bool `long:"all" description:"Show both open and closed orders"`
-	Limit  int  `short:"n" long:"limit" default:"25" description:"Number of orders to show"`
-	JSON   bool `long:"json" description:"Output JSON"`
+	Status string    `long:"status" choice:"open" choice:"closed" description:"Show orders with this status (default: open)"`
+	All    bool      `long:"all" description:"Show both open and closed orders"`
+	Limit  limitFlag `short:"n" long:"limit" default:"25" description:"Number of orders to show"`
+	JSON   bool      `long:"json" description:"Output JSON"`
 }
 
 func (cmd *orderListCommand) Execute(args []string) error {
-	count := 0
-	for _, b := range []bool{cmd.Open, cmd.Closed, cmd.All} {
-		if b {
-			count++
-		}
-	}
-	if count > 1 {
-		return fmt.Errorf("--open, --closed, and --all are mutually exclusive")
+	if cmd.All && cmd.Status != "" {
+		return errors.New("--status and --all are mutually exclusive")
 	}
 
 	ctx, client, err := orderSetup()
@@ -222,43 +215,30 @@ func (cmd *orderListCommand) Execute(args []string) error {
 		return err
 	}
 
-	if cmd.All {
-		open, err := client.GetFulfillments(ctx, appie.WithSize(cmd.Limit))
-		if err != nil {
-			return fmt.Errorf("failed to get open orders: %w", err)
-		}
-		closed, err := client.GetFulfillments(ctx, appie.WithStatus(appie.FulfillmentClosed), appie.WithSize(cmd.Limit))
-		if err != nil {
-			return fmt.Errorf("failed to get closed orders: %w", err)
-		}
-		all := append(open, closed...)
-		if cmd.JSON {
-			return printJSON(os.Stdout, all)
-		}
-		if len(all) == 0 {
-			fmt.Println("No orders found")
-			return nil
-		}
-		return printFulfillmentList(all)
+	statuses := []appie.FulfillmentStatus{appie.FulfillmentOpen}
+	switch {
+	case cmd.All:
+		statuses = append(statuses, appie.FulfillmentClosed)
+	case cmd.Status == "closed":
+		statuses = []appie.FulfillmentStatus{appie.FulfillmentClosed}
 	}
 
-	var opts []appie.FulfillmentOption
-	emptyMsg := "No open orders"
-	if cmd.Closed {
-		opts = append(opts, appie.WithStatus(appie.FulfillmentClosed))
-		emptyMsg = "No closed orders"
+	var fulfillments []appie.Fulfillment
+	for _, status := range statuses {
+		found, err := client.GetFulfillments(ctx, appie.WithStatus(status), appie.WithSize(int(cmd.Limit)+1))
+		if err != nil {
+			return fmt.Errorf("failed to get orders: %w", err)
+		}
+		fulfillments = append(fulfillments, found...)
 	}
-	opts = append(opts, appie.WithSize(cmd.Limit))
+	fulfillments, notice := limitTo(os.Stderr, fulfillments, cmd.Limit)
+	defer notice()
 
-	fulfillments, err := client.GetFulfillments(ctx, opts...)
-	if err != nil {
-		return fmt.Errorf("failed to get orders: %w", err)
-	}
 	if cmd.JSON {
 		return printJSON(os.Stdout, fulfillments)
 	}
 	if len(fulfillments) == 0 {
-		fmt.Println(emptyMsg)
+		fmt.Println("No orders found")
 		return nil
 	}
 	return printFulfillmentList(fulfillments)
@@ -413,7 +393,7 @@ type orderAddCommand struct {
 		OrderID int    `positional-arg-name:"order-id" required:"true"`
 		Product string `positional-arg-name:"product" required:"true"`
 	} `positional-args:"yes"`
-	Quantity int `short:"n" long:"quantity" default:"1" description:"Quantity to add"`
+	Quantity int `short:"q" long:"quantity" default:"1" description:"Quantity to add"`
 }
 
 func (cmd *orderAddCommand) Execute(args []string) error {
@@ -440,7 +420,7 @@ func (cmd *orderAddCommand) Execute(args []string) error {
 			return fmt.Errorf("search failed: %w", err)
 		}
 		if len(products) == 0 {
-			return fmt.Errorf("no products found for %q", product)
+			return fmt.Errorf("product %q %w", product, appie.ErrNotFound)
 		}
 		if len(products) > 1 {
 			printProducts(products)
@@ -503,7 +483,7 @@ func orderSetup() (context.Context, *appie.Client, error) {
 	}
 
 	if !client.IsAuthenticated() {
-		return nil, nil, fmt.Errorf("not authenticated, run 'appie login' first")
+		return nil, nil, appie.ErrNotAuthenticated
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)

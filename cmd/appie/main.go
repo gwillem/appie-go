@@ -87,6 +87,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	fmt.Fprintln(stderr, err) //nolint:errcheck
+	code := exitCode(err)
+	if code == 4 {
+		fmt.Fprintln(stderr, "Log in with: appie login") //nolint:errcheck
+	}
+	return code
+}
+
+// exitCode returns 3 if something was not found, 4 if the user is not logged in,
+// and 1 for other errors.
+func exitCode(err error) int {
+	switch {
+	case errors.Is(err, appie.ErrNotAuthenticated):
+		return 4
+	case errors.Is(err, appie.ErrNotFound):
+		return 3
+	}
 	return 1
 }
 

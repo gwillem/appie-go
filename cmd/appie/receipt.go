@@ -35,19 +35,22 @@ func (cmd *receiptCommand) Execute(args []string) error {
 }
 
 func listReceipts(ctx context.Context, client *appie.Client, n int) error {
-	receipts, err := client.GetReceipts(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get receipts: %w", err)
-	}
-
-	if len(receipts) == 0 {
-		fmt.Println("No receipts found")
+	if n <= 0 {
 		return nil
 	}
 
-	limit := min(n, len(receipts))
-	for _, r := range receipts[:limit] {
+	count := 0
+	for r, err := range client.Receipts(ctx) {
+		if err != nil {
+			return fmt.Errorf("failed to get receipts: %w", err)
+		}
 		fmt.Printf("%-20s %s %6.2f\n", r.TransactionID, trimMillis(r.Date), r.TotalAmount)
+		if count++; count == n {
+			break
+		}
+	}
+	if count == 0 {
+		fmt.Println("No receipts found")
 	}
 
 	return nil
@@ -94,7 +97,7 @@ func (cmd *receiptPDFCommand) Execute(args []string) error {
 	if out == "" {
 		out = id + ".pdf"
 	}
-	if err := os.WriteFile(out, data, 0644); err != nil {
+	if err := os.WriteFile(out, data, 0o644); err != nil {
 		return fmt.Errorf("write pdf: %w", err)
 	}
 	fmt.Printf("Saved %s (%d bytes)\n", out, len(data))
@@ -102,27 +105,22 @@ func (cmd *receiptPDFCommand) Execute(args []string) error {
 }
 
 func showReceipt(ctx context.Context, client *appie.Client, id string) error {
-	receipts, err := client.GetReceipts(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get receipts: %w", err)
-	}
-
-	var meta *appie.Receipt
-	for i, r := range receipts {
-		if r.TransactionID == id {
-			meta = &receipts[i]
-			break
-		}
-	}
-
 	receipt, err := client.GetReceipt(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to get receipt: %w", err)
 	}
 
 	fmt.Printf("Receipt %s\n", receipt.TransactionID)
-	if meta != nil {
-		fmt.Printf("Date:  %s\n", trimMillis(meta.Date))
+	// The receipt itself has no date, so look it up in the list.
+	for r, err := range client.Receipts(ctx) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to look up the receipt date: %v\n", err)
+			break
+		}
+		if r.TransactionID == id {
+			fmt.Printf("Date:  %s\n", trimMillis(r.Date))
+			break
+		}
 	}
 	fmt.Println()
 

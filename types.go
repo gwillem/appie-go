@@ -212,8 +212,6 @@ type Fulfillment struct {
 	OrderID int `json:"orderId"`
 	// Status is the delivery status (e.g., "REOPENED", "SUBMITTED").
 	Status string `json:"status"`
-	// StatusDescription is a human-readable status.
-	StatusDescription string `json:"statusDescription"`
 	// ShoppingType is the order type (e.g., "DELIVERY", "PICKUP").
 	ShoppingType string `json:"shoppingType"`
 	// TotalPrice is the order total in EUR.
@@ -222,6 +220,12 @@ type Fulfillment struct {
 	TransactionCompleted bool `json:"transactionCompleted"`
 	// Modifiable indicates if items can still be added/changed.
 	Modifiable bool `json:"modifiable"`
+	// Reopenable indicates if the order can be reopened.
+	Reopenable bool `json:"reopenable"`
+	// IsSubscriptionOrder indicates if the order is part of a subscription.
+	IsSubscriptionOrder bool `json:"isSubscriptionOrder"`
+	// DeliveryMessage is the customer specified message for the delivery drivers.
+	DeliveryMessage string `json:"deliveryMessage,omitempty"`
 	// Delivery contains delivery slot and address information.
 	Delivery FulfillmentDelivery `json:"delivery"`
 }
@@ -250,6 +254,69 @@ type DeliverySlot struct {
 	StartTime string `json:"startTime"`
 	// EndTime is the slot end time (HH:MM).
 	EndTime string `json:"endTime"`
+}
+
+// FulfillmentDetail represents a full order fulfillment with order lines.
+// This is the detailed view returned by GetOrderHistory / GetOrderHistoryDetail.
+type FulfillmentDetail struct {
+	// OrderID is the numeric order identifier.
+	OrderID int `json:"orderId"`
+	// ClosingDateTime is the deadline for changing the order. It is also set for
+	// open and cancelled orders.
+	ClosingDateTime string `json:"closingDateTime,omitempty"`
+	// Cancellable indicates if the order can still be cancelled.
+	Cancellable bool `json:"cancellable"`
+	// Reopenable indicates if the order can be reopened.
+	Reopenable bool `json:"reopenable"`
+	// PriceBeforeDiscount is the price of the products in EUR without discounts.
+	PriceBeforeDiscount float64 `json:"priceBeforeDiscount"`
+	// Discount is the total discount in EUR.
+	Discount float64 `json:"discount"`
+	// TotalPrice is the amount charged in EUR, after discounts and including other
+	// costs. It can be 0 for open orders.
+	TotalPrice float64 `json:"totalPrice"`
+	// Delivery contains delivery details.
+	// May be empty (no slot date) for cancelled orders.
+	Delivery FulfillmentDelivery `json:"delivery"`
+	// InvoiceID is the invoice reference. It is empty if the order was not delivered
+	// or the invoice could not be retrieved.
+	InvoiceID string `json:"invoiceId,omitempty"`
+	// OrderLines contains the products in this order.
+	OrderLines []OrderLine `json:"orderLines"`
+}
+
+// OrderLine represents a product line in a fulfilled order.
+type OrderLine struct {
+	// Quantity is the number ordered.
+	Quantity int `json:"quantity"`
+	// AllocatedQuantity is the actual quantity delivered (may differ from ordered).
+	AllocatedQuantity int `json:"allocatedQuantity"`
+	// Product contains the product details.
+	Product *OrderLineProduct `json:"product,omitempty"`
+}
+
+// OrderLineProduct contains product details as returned in order fulfillment lines.
+type OrderLineProduct struct {
+	// ID is the webshop product ID.
+	ID int `json:"id"`
+	// Title is the product name.
+	Title string `json:"title"`
+	// Brand is the product brand.
+	Brand string `json:"brand,omitempty"`
+	// SalesUnitSize is the package size (e.g., "500 g").
+	SalesUnitSize string `json:"salesUnitSize,omitempty"`
+	// Category is the product category.
+	Category string `json:"category,omitempty"`
+	// ListPrice is the base price.
+	ListPrice float64 `json:"listPrice"`
+	// CurrentPrice is the unit price in today's catalog, which can differ from the
+	// price paid. Discounts across items (e.g. "2e gratis") are
+	// not included; see FulfillmentDetail.Discount.
+	CurrentPrice float64 `json:"currentPrice"`
+	// WasPrice is the previous price before discount (0 if none).
+	WasPrice float64 `json:"wasPrice,omitempty"`
+	// ImageURL is the product thumbnail URL.
+	ImageURL string `json:"imageUrl,omitempty"`
 }
 
 // GraphQL request/response types

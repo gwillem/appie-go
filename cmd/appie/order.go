@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"os/signal"
 	"strconv"
 	"text/tabwriter"
+	"time"
 
 	appie "github.com/gwillem/appie-go"
 )
 
 type orderCommand struct {
+	List orderListCommand `command:"list" description:"List orders (open by default)"`
 	Show orderShowCommand `command:"show" description:"Show contents of an order"`
 	Add  orderAddCommand  `command:"add" description:"Add a product to an order"`
 	Rm   orderRmCommand   `command:"rm" description:"Remove a product from an order"`
@@ -36,16 +41,34 @@ func (cmd *orderCommand) Execute(args []string) error {
 		return nil
 	}
 
+	return printFulfillmentList(fulfillments)
+}
+
+func printFulfillmentList(fulfillments []appie.Fulfillment) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintf(w, "\t%s\t%s\t%s\t%s\t\n", "Order", "Status", "Delivery", "Total")
 	for _, f := range fulfillments {
-		delivery := f.Delivery.Slot.DateDisplay
-		if f.Delivery.Slot.TimeDisplay != "" {
-			delivery += "  " + f.Delivery.Slot.TimeDisplay
+		delivery := formatNLDate(f.Delivery.Slot.Date)
+		if f.Delivery.Slot.StartTime != "" {
+			delivery += fmt.Sprintf("  %s-%s", f.Delivery.Slot.StartTime, f.Delivery.Slot.EndTime)
 		}
 		fmt.Fprintf(w, "\t%d\t%s\t%s\t%.2f\t\n", f.OrderID, f.Status, delivery, f.TotalPrice)
 	}
 	return w.Flush()
+}
+
+// formatNLDate formats an ISO date (2006-01-02) as Dutch long form: "dinsdag 15 april 2025".
+func formatNLDate(iso string) string {
+	t, err := time.Parse("2006-01-02", iso)
+	if err != nil {
+		return iso
+	}
+	days := [...]string{"zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"}
+	months := [...]string{
+		"", "januari", "februari", "maart", "april", "mei", "juni",
+		"juli", "augustus", "september", "oktober", "november", "december",
+	}
+	return fmt.Sprintf("%s %d %s %d", days[t.Weekday()], t.Day(), months[t.Month()], t.Year())
 }
 
 func findFulfillment(fulfillments []appie.Fulfillment, orderID string) *appie.Fulfillment {
@@ -135,6 +158,67 @@ func printOrder(order *appie.Order, f *appie.Fulfillment) error {
 	return w.Flush()
 }
 
+// list subcommand
+
+type orderListCommand struct {
+	Open   bool `long:"open" description:"Show open orders (default)"`
+	Closed bool `long:"closed" description:"Show closed/delivered orders"`
+	All    bool `long:"all" description:"Show both open and closed orders"`
+	N      int  `short:"n" default:"25" description:"Number of orders to show"`
+}
+
+func (cmd *orderListCommand) Execute(args []string) error {
+	count := 0
+	for _, b := range []bool{cmd.Open, cmd.Closed, cmd.All} {
+		if b {
+			count++
+		}
+	}
+	if count > 1 {
+		return fmt.Errorf("--open, --closed, and --all are mutually exclusive")
+	}
+
+	ctx, client, err := orderSetup()
+	if err != nil {
+		return err
+	}
+
+	if cmd.All {
+		open, err := client.GetFulfillments(ctx, appie.WithSize(cmd.N))
+		if err != nil {
+			return fmt.Errorf("failed to get open orders: %w", err)
+		}
+		closed, err := client.GetFulfillments(ctx, appie.WithStatus(appie.FulfillmentClosed), appie.WithSize(cmd.N))
+		if err != nil {
+			return fmt.Errorf("failed to get closed orders: %w", err)
+		}
+		all := append(open, closed...)
+		if len(all) == 0 {
+			fmt.Println("No orders found")
+			return nil
+		}
+		return printFulfillmentList(all)
+	}
+
+	var opts []appie.FulfillmentOption
+	emptyMsg := "No open orders"
+	if cmd.Closed {
+		opts = append(opts, appie.WithStatus(appie.FulfillmentClosed))
+		emptyMsg = "No closed orders"
+	}
+	opts = append(opts, appie.WithSize(cmd.N))
+
+	fulfillments, err := client.GetFulfillments(ctx, opts...)
+	if err != nil {
+		return fmt.Errorf("failed to get orders: %w", err)
+	}
+	if len(fulfillments) == 0 {
+		fmt.Println(emptyMsg)
+		return nil
+	}
+	return printFulfillmentList(fulfillments)
+}
+
 // show subcommand
 
 type orderShowCommand struct {
@@ -154,22 +238,120 @@ func (cmd *orderShowCommand) Execute(args []string) error {
 		return fmt.Errorf("failed to get orders: %w", err)
 	}
 
-	orderID := cmd.Args.OrderID
+	f := findFulfillment(fulfillments, strconv.Itoa(cmd.Args.OrderID))
+	if !hasFulfillmentDetail(f) {
+		return showOrderViaREST(ctx, client, f, cmd.Args.OrderID)
+	}
 
+	detail, err := client.GetFulfillmentDetail(ctx, cmd.Args.OrderID)
+	if errors.Is(err, appie.ErrOrderNotFound) {
+		// Not submitted yet, such as the active cart.
+		return showOrderViaREST(ctx, client, nil, cmd.Args.OrderID)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to get order details: %w", err)
+	}
+	return printFulfillmentDetail(os.Stdout, detail)
+}
+
+// hasFulfillmentDetail reports whether AH serves the order through the GraphQL
+// fulfillment detail. AH splits this by status: for orders that can still change
+// (SUBMITTED, REOPENED) we use the REST order details. f is
+// the open fulfillment, or nil if the order is not open.
+func hasFulfillmentDetail(f *appie.Fulfillment) bool {
+	return f == nil || f.Status == string(appie.FulfillmentSubmittedWithETA)
+}
+
+func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfillment, orderID int) error {
 	order, err := client.GetOrderDetails(ctx, orderID)
 	if err != nil {
 		return fmt.Errorf("failed to get order details: %w", err)
 	}
 
-	// Try to get summary for totals
 	client.SetOrderID(orderID)
 	if summary, err := client.GetOrder(ctx); err == nil {
 		order.TotalPrice = summary.TotalPrice
 		order.TotalDiscount = summary.TotalDiscount
 	}
 
-	f := findFulfillment(fulfillments, order.ID)
 	return printOrder(order, f)
+}
+
+func printFulfillmentDetail(out io.Writer, detail *appie.FulfillmentDetail) error {
+	fmt.Fprintf(out, "Order %d  %s\n", detail.OrderID, detail.Delivery.Status)
+
+	if detail.Delivery.Slot.Date != "" {
+		delivery := formatNLDate(detail.Delivery.Slot.Date)
+		if detail.Delivery.Slot.StartTime != "" {
+			delivery += fmt.Sprintf("  %s - %s", detail.Delivery.Slot.StartTime, detail.Delivery.Slot.EndTime)
+		}
+		fmt.Fprintf(out, "Delivery: %s  %s\n", detail.Delivery.Method, delivery)
+
+		if detail.Delivery.Address.Street != "" {
+			fmt.Fprintf(out, "Address:  %s %d%s, %s %s\n",
+				detail.Delivery.Address.Street,
+				detail.Delivery.Address.HouseNumber,
+				detail.Delivery.Address.HouseNumberExtra,
+				detail.Delivery.Address.PostalCode,
+				detail.Delivery.Address.City,
+			)
+		}
+		if detail.InvoiceID != "" {
+			fmt.Fprintf(out, "Invoice:  %s\n", detail.InvoiceID)
+		}
+	}
+	fmt.Fprintln(out)
+
+	if len(detail.OrderLines) == 0 {
+		fmt.Fprintln(out, "No items")
+		return nil
+	}
+
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	var subtotal float64
+	for _, ol := range detail.OrderLines {
+		// AllocatedQuantity is only final once the order has been delivered.
+		qty, qtyText := ol.Quantity, strconv.Itoa(ol.Quantity)
+		if detail.Delivery.Status == string(appie.FulfillmentDelivered) && ol.AllocatedQuantity != ol.Quantity {
+			qty, qtyText = ol.AllocatedQuantity, fmt.Sprintf("%d/%d", ol.AllocatedQuantity, ol.Quantity)
+		}
+		if ol.Product == nil {
+			fmt.Fprintf(w, "  \t(product no longer available)\t\t%s\t\n", qtyText)
+			continue
+		}
+		linePrice := float64(qty) * ol.Product.CurrentPrice
+		subtotal += linePrice
+		fmt.Fprintf(w, "  %d\t%s\t%s\t%s\t%6.2f\n",
+			ol.Product.ID, ol.Product.Title, ol.Product.SalesUnitSize, qtyText, linePrice)
+	}
+
+	fmt.Fprintf(w, "\t\t\t\t──────\n")
+	total := detail.TotalPrice
+	switch status := appie.FulfillmentStatus(detail.Delivery.Status); {
+	case total == 0 && status != appie.FulfillmentDelivered && status != appie.FulfillmentCancelled:
+		total = subtotal // open orders can have no total yet
+	default:
+		// The line prices are not the prices paid, so show AH's own figures.
+		other := total - (detail.PriceBeforeDiscount - detail.Discount)
+		hasOther := math.Abs(other) >= 0.005
+		if detail.Discount > 0 || hasOther {
+			fmt.Fprintf(w, "\t\t\t\t%6.2f  before discount\n", detail.PriceBeforeDiscount)
+		}
+		if detail.Discount > 0 {
+			fmt.Fprintf(w, "\t\t\t\t-%5.2f  bonus\n", detail.Discount)
+		}
+		if hasOther {
+			fmt.Fprintf(w, "\t\t\t\t%6.2f  other costs\n", other)
+		}
+	}
+	fmt.Fprintf(w, "\t\t\t%d items\t%6.2f\n", len(detail.OrderLines), total)
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if detail.Delivery.Status == string(appie.FulfillmentDelivered) {
+		fmt.Fprintln(out, "\nProducts are listed at current prices, which can differ from what you paid.")
+	}
+	return nil
 }
 
 // add subcommand

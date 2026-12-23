@@ -191,7 +191,7 @@ func (c *Client) readConfig() (config, error) {
 			return cfg, nil
 		}
 		// Another process may be halfway through saving the file, so try again.
-		if attempt == 5 {
+		if attempt == 25 { // about half a second
 			return config{}, fmt.Errorf("failed to parse config: %w", err)
 		}
 		time.Sleep(20 * time.Millisecond)

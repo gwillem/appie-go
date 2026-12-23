@@ -3,6 +3,7 @@ module github.com/gwillem/appie-go
 go 1.23.0
 
 require (
+	github.com/gofrs/flock v0.12.1
 	github.com/gwillem/go-selfupdate v0.0.5
 	github.com/jessevdk/go-flags v1.6.1
 	github.com/k0kubun/pp/v3 v3.5.0

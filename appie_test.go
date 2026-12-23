@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -393,6 +394,99 @@ func TestFailedRefreshIsShared(t *testing.T) {
 	wg.Wait()
 	if got := refreshes.Load(); got != 1 {
 		t.Errorf("got %d refresh attempts, want 1 shared attempt", got)
+	}
+}
+
+// TestRefreshHelperProcess is run as a separate process by TestRefreshAcrossProcesses.
+func TestRefreshHelperProcess(t *testing.T) {
+	baseURL := os.Getenv("APPIE_TEST_REFRESH_URL")
+	if baseURL == "" {
+		t.Skip("only runs as a helper process")
+	}
+	client, err := NewWithConfig(os.Getenv("APPIE_TEST_REFRESH_CONFIG"), WithBaseURL(baseURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DoRequest(context.Background(), http.MethodGet, "/loaded", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefreshAcrossProcesses(t *testing.T) {
+	const workers = 4
+	var refreshes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mobile-auth/v1/auth/token/refresh" {
+			refreshes.Add(1)
+			time.Sleep(500 * time.Millisecond) // let the other processes load the expired token
+			if err := json.NewEncoder(w).Encode(token{AccessToken: "access-v2", RefreshToken: "refresh-v2", ExpiresIn: 3600}); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer access-v2" {
+			t.Errorf("request sent with %q, want the refreshed token", got)
+		}
+		if _, err := w.Write([]byte(`{}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer srv.Close()
+
+	path := filepath.Join(t.TempDir(), "config.json")
+	seed := New(WithConfigPath(path), WithTokens("access-v1", "refresh-v1"))
+	seed.expiresAt = time.Now().Add(-time.Hour)
+	if err := seed.saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRefreshHelperProcess$")
+			cmd.Env = append(os.Environ(), "APPIE_TEST_REFRESH_URL="+srv.URL, "APPIE_TEST_REFRESH_CONFIG="+path)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("helper process: %v\n%s", err, out)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if got := refreshes.Load(); got != 1 {
+		t.Errorf("got %d refreshes from %d processes, want 1", got, workers)
+	}
+	saved, err := NewWithConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.refreshToken != "refresh-v2" {
+		t.Errorf("saved refresh token %q, want refresh-v2", saved.refreshToken)
+	}
+}
+
+func TestSaveConfigKeepsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target.json"), filepath.Join(dir, "config.json")
+	if err := os.WriteFile(target, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	if err := New(WithConfigPath(link), WithTokens("access", "refresh")).saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("config symlink was replaced (err=%v)", err)
+	}
+	saved, err := NewWithConfig(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.accessToken != "access" {
+		t.Errorf("symlink target has access token %q, want access", saved.accessToken)
 	}
 }
 

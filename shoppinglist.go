@@ -277,21 +277,6 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 	return nil
 }
 
-// CheckShoppingListItem marks an item as checked (picked) or unchecked.
-// Checked items are typically displayed differently in the app UI.
-func (c *Client) CheckShoppingListItem(ctx context.Context, itemID string, checked bool) error {
-	body := map[string]any{
-		"checked": checked,
-	}
-
-	path := fmt.Sprintf("/mobile-services/lists/v3/lists/items/%s", itemID)
-	if err := c.DoRequest(ctx, http.MethodPatch, path, body, nil); err != nil {
-		return fmt.Errorf("check shopping list item failed: %w", err)
-	}
-
-	return nil
-}
-
 // ClearShoppingList removes all items from the shopping list.
 func (c *Client) ClearShoppingList(ctx context.Context) error {
 	list, err := c.getShoppingList(ctx)
@@ -313,7 +298,7 @@ func (c *Client) ClearShoppingList(ctx context.Context) error {
 	return c.RemoveFromFavoriteList(ctx, list.ID, productIDs)
 }
 
-// ShoppingListToOrder adds all unchecked product items from the shopping list to the order.
+// ShoppingListToOrder adds all product items from the first favorite list to the order.
 // Free-text items (without ProductID) are skipped. This is useful for quickly
 // converting your shopping list into an order.
 func (c *Client) ShoppingListToOrder(ctx context.Context) error {

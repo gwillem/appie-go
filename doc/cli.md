@@ -134,7 +134,7 @@ $ appie order list --closed -n 5
 
 #### `order show <order-id>`
 
-Show the full contents of an order. For closed orders, includes delivery address and invoice ID. Open orders show the live order with current prices. The total is what AH charged; discounts across items are shown as one bonus line.
+Show the full contents of an order. For closed orders, includes delivery address and invoice ID. Open orders show the live order with current prices. For delivered orders the total is what AH charged, with the discount and other costs listed separately.
 
 ```
 $ appie order show 1234500

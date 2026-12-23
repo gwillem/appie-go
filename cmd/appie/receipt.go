@@ -105,25 +105,22 @@ func (cmd *receiptPDFCommand) Execute(args []string) error {
 }
 
 func showReceipt(ctx context.Context, client *appie.Client, id string) error {
-	var meta *appie.Receipt
-	for r, err := range client.Receipts(ctx) {
-		if err != nil {
-			return fmt.Errorf("failed to get receipts: %w", err)
-		}
-		if r.TransactionID == id {
-			meta = &r
-			break
-		}
-	}
-
 	receipt, err := client.GetReceipt(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to get receipt: %w", err)
 	}
 
 	fmt.Printf("Receipt %s\n", receipt.TransactionID)
-	if meta != nil {
-		fmt.Printf("Date:  %s\n", trimMillis(meta.Date))
+	// The receipt itself has no date, so look it up in the list.
+	for r, err := range client.Receipts(ctx) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to look up the receipt date: %v\n", err)
+			break
+		}
+		if r.TransactionID == id {
+			fmt.Printf("Date:  %s\n", trimMillis(r.Date))
+			break
+		}
 	}
 	fmt.Println()
 

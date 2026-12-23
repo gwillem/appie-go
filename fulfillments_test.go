@@ -3,6 +3,8 @@ package appie
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -137,6 +139,7 @@ func TestGetFulfillmentsStatusMapping(t *testing.T) {
 	}{
 		{FulfillmentSubmitted, "OPEN"},
 		{FulfillmentSubmittedWithETA, "OPEN"},
+		{FulfillmentReopened, "OPEN"},
 		{FulfillmentOpen, "OPEN"},
 		{FulfillmentDelivered, "CLOSED"},
 		{FulfillmentCancelled, "CLOSED"},
@@ -415,23 +418,30 @@ func TestGetFulfillmentDetailNotFound(t *testing.T) {
 	defer srv.Close()
 
 	client := New(WithBaseURL(srv.URL))
-	if detail, err := client.GetFulfillmentDetail(context.Background(), 1); err == nil {
-		t.Errorf("got %+v, want error for unknown order", detail)
+	if _, err := client.GetFulfillmentDetail(context.Background(), 1); !errors.Is(err, ErrOrderNotFound) {
+		t.Errorf("got error %v, want ErrOrderNotFound", err)
 	}
 }
 
-func TestGetFulfillmentDetailInvoiceOnlyWhenDelivered(t *testing.T) {
-	for status, wantInvoice := range map[string]string{"DELIVERED": "INV-1", "CANCELLED": ""} {
-		t.Run(status, func(t *testing.T) {
+func TestGetFulfillmentDetailInvoiceErrors(t *testing.T) {
+	for _, tc := range []struct {
+		status, wantInvoice string
+		invoiceFails        bool
+	}{
+		{"DELIVERED", "INV-1", false},
+		{"DELIVERED", "", true},
+		{"CANCELLED", "", true},
+	} {
+		t.Run(fmt.Sprintf("%s fails=%v", tc.status, tc.invoiceFails), func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var req graphQLRequest
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 					t.Error(err)
 				}
-				body := `{"data": {"orderFulfillment": {"orderId": 1, "delivery": {"status": "` + status + `"}}}}`
+				body := `{"data": {"orderFulfillment": {"orderId": 1, "delivery": {"status": "` + tc.status + `"}}}}`
 				if strings.Contains(req.Query, "costOverview") {
 					body = `{"data": {"orderFulfillment": {"costOverview": {"invoiceId": "INV-1"}}}}`
-					if status != "DELIVERED" { // as the API does
+					if tc.invoiceFails { // as the API does for cancelled orders
 						body = `{"errors": [{"message": "Subgraph errors redacted"}]}`
 					}
 				}
@@ -445,8 +455,8 @@ func TestGetFulfillmentDetailInvoiceOnlyWhenDelivered(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if detail.InvoiceID != wantInvoice {
-				t.Errorf("got invoice %q, want %q", detail.InvoiceID, wantInvoice)
+			if detail.InvoiceID != tc.wantInvoice {
+				t.Errorf("got invoice %q, want %q", detail.InvoiceID, tc.wantInvoice)
 			}
 			if detail.OrderLines == nil {
 				t.Error("OrderLines is nil, want an empty slice")

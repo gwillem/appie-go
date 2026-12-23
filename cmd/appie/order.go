@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -242,6 +243,10 @@ func (cmd *orderShowCommand) Execute(args []string) error {
 	}
 
 	detail, err := client.GetFulfillmentDetail(ctx, cmd.Args.OrderID)
+	if errors.Is(err, appie.ErrOrderNotFound) {
+		// Not submitted yet, such as the active cart.
+		return showOrderViaREST(ctx, client, nil, cmd.Args.OrderID)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to get order details: %w", err)
 	}
@@ -319,15 +324,18 @@ func printFulfillmentDetail(out io.Writer, detail *appie.FulfillmentDetail) erro
 			ol.Product.ID, ol.Product.Title, ol.Product.SalesUnitSize, qtyText, linePrice)
 	}
 
-	// Open orders can have no total yet.
-	total := detail.TotalPrice
-	if total == 0 {
-		total = subtotal
-	}
-
 	fmt.Fprintf(w, "\t\t\t\t──────\n")
-	if discount := subtotal - total; discount >= 0.005 {
-		fmt.Fprintf(w, "\t\t\t\t-%5.2f  bonus\n", discount)
+	total := detail.TotalPrice
+	switch status := appie.FulfillmentStatus(detail.Delivery.Status); {
+	case total == 0 && status != appie.FulfillmentDelivered && status != appie.FulfillmentCancelled:
+		total = subtotal // open orders can have no total yet
+	case detail.Discount > 0:
+		// The line prices already include some discounts, so show AH's own figures.
+		fmt.Fprintf(w, "\t\t\t\t%6.2f  before discount\n", detail.PriceBeforeDiscount)
+		fmt.Fprintf(w, "\t\t\t\t-%5.2f  bonus\n", detail.Discount)
+		if other := total - (detail.PriceBeforeDiscount - detail.Discount); other >= 0.005 {
+			fmt.Fprintf(w, "\t\t\t\t%6.2f  other costs\n", other)
+		}
 	}
 	fmt.Fprintf(w, "\t\t\t%d items\t%6.2f\n", len(detail.OrderLines), total)
 	return w.Flush()

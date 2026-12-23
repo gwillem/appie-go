@@ -2,6 +2,7 @@ package appie
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -12,17 +13,22 @@ const (
 	// Granular delivery status constants returned by the AH API.
 	FulfillmentSubmitted        FulfillmentStatus = "SUBMITTED"
 	FulfillmentSubmittedWithETA FulfillmentStatus = "SUBMITTED_WITH_SHORTREC_ETA"
+	FulfillmentReopened         FulfillmentStatus = "REOPENED"
 	FulfillmentDelivered        FulfillmentStatus = "DELIVERED"
 	FulfillmentCancelled        FulfillmentStatus = "CANCELLED"
 
 	// FulfillmentOpen and FulfillmentClosed are the GraphQL filter values accepted
 	// by the API. They map to groups of granular statuses:
-	//   OPEN   → SUBMITTED, SUBMITTED_WITH_SHORTREC_ETA
+	//   OPEN   → SUBMITTED, SUBMITTED_WITH_SHORTREC_ETA, REOPENED
 	//   CLOSED → DELIVERED, CANCELLED
 	// These are kept as the default filter values and for backwards compatibility.
 	FulfillmentOpen   FulfillmentStatus = "OPEN"
 	FulfillmentClosed FulfillmentStatus = "CLOSED"
 )
+
+// ErrOrderNotFound is returned by GetFulfillmentDetail for an order that is
+// unknown or has not been submitted.
+var ErrOrderNotFound = errors.New("order not found")
 
 // FulfillmentOption configures a GetFulfillments call.
 type FulfillmentOption func(*fulfillmentQuery)
@@ -135,6 +141,12 @@ fragment FullOrderFulfillment on Fulfillment {
   closingDateTime
   cancellable
   totalPrice {
+    beforeDiscount {
+      amount
+    }
+    discount {
+      amount
+    }
     totalPrice {
       amount
     }
@@ -203,6 +215,12 @@ type fulfillmentDetailGQLResponse struct {
 		Cancellable     bool   `json:"cancellable"`
 		Reopenable      bool   `json:"reopenable"`
 		TotalPrice      struct {
+			BeforeDiscount struct {
+				Amount float64 `json:"amount"`
+			} `json:"beforeDiscount"`
+			Discount struct {
+				Amount float64 `json:"amount"`
+			} `json:"discount"`
 			TotalPrice struct {
 				Amount float64 `json:"amount"`
 			} `json:"totalPrice"`
@@ -271,7 +289,7 @@ func (c *Client) GetFulfillments(ctx context.Context, opts ...FulfillmentOption)
 	// GraphQL API accepts. The broad filter constants pass through unchanged.
 	gqlStatus := string(q.status)
 	switch q.status {
-	case FulfillmentSubmitted, FulfillmentSubmittedWithETA:
+	case FulfillmentSubmitted, FulfillmentSubmittedWithETA, FulfillmentReopened:
 		gqlStatus = "OPEN"
 	case FulfillmentDelivered, FulfillmentCancelled:
 		gqlStatus = "CLOSED"
@@ -324,15 +342,17 @@ func (c *Client) GetFulfillmentDetail(ctx context.Context, orderID int) (*Fulfil
 
 	r := resp.OrderFulfillment
 	if r.OrderID == 0 { // the API returns null for an unknown order
-		return nil, fmt.Errorf("order %d not found", orderID)
+		return nil, fmt.Errorf("order %d: %w", orderID, ErrOrderNotFound)
 	}
 	detail := &FulfillmentDetail{
-		OrderID:         r.OrderID,
-		ClosingDateTime: r.ClosingDateTime,
-		Cancellable:     r.Cancellable,
-		Reopenable:      r.Reopenable,
-		TotalPrice:      r.TotalPrice.TotalPrice.Amount,
-		OrderLines:      make([]OrderLine, 0, len(r.OrderLines)),
+		OrderID:             r.OrderID,
+		ClosingDateTime:     r.ClosingDateTime,
+		Cancellable:         r.Cancellable,
+		Reopenable:          r.Reopenable,
+		TotalPrice:          r.TotalPrice.TotalPrice.Amount,
+		PriceBeforeDiscount: r.TotalPrice.BeforeDiscount.Amount,
+		Discount:            r.TotalPrice.Discount.Amount,
+		OrderLines:          make([]OrderLine, 0, len(r.OrderLines)),
 		Delivery: FulfillmentDelivery{
 			Status: r.Delivery.Status,
 			Method: r.Delivery.Method,
@@ -356,7 +376,7 @@ func (c *Client) GetFulfillmentDetail(ctx context.Context, orderID int) (*Fulfil
 	if r.Delivery.Status == string(FulfillmentDelivered) {
 		invoiceID, err := c.getInvoiceID(ctx, orderID)
 		if err != nil {
-			return nil, err
+			c.logger.Printf("%v (continuing without invoice id)", err)
 		}
 		detail.InvoiceID = invoiceID
 	}

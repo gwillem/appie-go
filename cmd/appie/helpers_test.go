@@ -66,17 +66,23 @@ func TestPrintFulfillmentDetail(t *testing.T) {
 		return strings.Join(strings.Fields(buf.String()), " ")
 	}
 
-	delivered := &appie.FulfillmentDetail{OrderID: 7, ClosingDateTime: "2025-04-14T22:59:00Z", TotalPrice: 6}
+	delivered := &appie.FulfillmentDetail{OrderID: 7, ClosingDateTime: "2025-04-14T22:59:00Z", PriceBeforeDiscount: 12, Discount: 7, TotalPrice: 6}
 	delivered.Delivery.Status = "DELIVERED"
 	delivered.OrderLines = []appie.OrderLine{
 		{Quantity: 4, AllocatedQuantity: 3, Product: product},
 		{Quantity: 2, AllocatedQuantity: 2},
 	}
 	got := render(delivered)
-	for _, want := range []string{"Order 7 DELIVERED", "3/4 9.00", "(product no longer available) 2", "- 3.00 bonus", "2 items 6.00"} {
+	for _, want := range []string{"Order 7 DELIVERED", "3/4 9.00", "(product no longer available) 2", "12.00 before discount", "- 7.00 bonus", "1.00 other costs", "2 items 6.00"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("delivered: missing %q in %q", want, got)
 		}
+	}
+
+	cancelled := &appie.FulfillmentDetail{OrderID: 9, OrderLines: []appie.OrderLine{{Quantity: 2, Product: product}}}
+	cancelled.Delivery.Status = "CANCELLED"
+	if got := render(cancelled); !strings.Contains(got, "1 items 0.00") {
+		t.Errorf("cancelled: got %q, want a total of 0.00", got)
 	}
 
 	open := &appie.FulfillmentDetail{OrderID: 8, ClosingDateTime: "2025-04-14T22:59:00Z"}

@@ -268,12 +268,18 @@ type FulfillmentDetail struct {
 	Cancellable bool `json:"cancellable"`
 	// Reopenable indicates if the order can be reopened.
 	Reopenable bool `json:"reopenable"`
-	// TotalPrice is the order total in EUR, after discounts.
+	// PriceBeforeDiscount is the price of the products in EUR without discounts.
+	PriceBeforeDiscount float64 `json:"priceBeforeDiscount"`
+	// Discount is the total discount in EUR.
+	Discount float64 `json:"discount"`
+	// TotalPrice is the amount charged in EUR, after discounts and including other
+	// costs. It can be 0 for open orders.
 	TotalPrice float64 `json:"totalPrice"`
 	// Delivery contains delivery details.
 	// May be empty (no slot date) for cancelled orders.
 	Delivery FulfillmentDelivery `json:"delivery"`
-	// InvoiceID is the invoice reference. Only delivered orders have one.
+	// InvoiceID is the invoice reference. It is empty if the order was not delivered
+	// or the invoice could not be retrieved.
 	InvoiceID string `json:"invoiceId,omitempty"`
 	// OrderLines contains the products in this order.
 	OrderLines []OrderLine `json:"orderLines"`
@@ -304,7 +310,7 @@ type OrderLineProduct struct {
 	// ListPrice is the base price.
 	ListPrice float64 `json:"listPrice"`
 	// CurrentPrice is the unit price. Discounts across items (e.g. "2e gratis") are
-	// not included; see FulfillmentDetail.TotalPrice.
+	// not included; see FulfillmentDetail.Discount.
 	CurrentPrice float64 `json:"currentPrice"`
 	// WasPrice is the previous price before discount (0 if none).
 	WasPrice float64 `json:"wasPrice,omitempty"`

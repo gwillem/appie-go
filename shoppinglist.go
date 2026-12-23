@@ -7,19 +7,6 @@ import (
 	"strings"
 )
 
-// listResponse matches the API response for favorite lists (v3).
-type listResponse struct {
-	ID                 string `json:"id"`
-	Description        string `json:"description"`
-	ItemCount          int    `json:"itemCount"`
-	HasFavoriteProduct bool   `json:"hasFavoriteProduct"`
-	ProductImages      [][]struct {
-		Width  int    `json:"width"`
-		Height int    `json:"height"`
-		URL    string `json:"url"`
-	} `json:"productImages"`
-}
-
 // shoppingListItem is the v2 request body format for adding items.
 type shoppingListItem struct {
 	Description   string `json:"description"`
@@ -31,26 +18,37 @@ type shoppingListItem struct {
 	StrikeThrough bool   `json:"strikeThrough"`
 }
 
-// GetShoppingLists retrieves all favorite lists (v3) for the authenticated user.
-// The API quirk requires a productId parameter, but returns all lists regardless.
-// Pass 0 to use a default product ID (recommended).
-func (c *Client) GetShoppingLists(ctx context.Context, productID int) ([]ShoppingList, error) {
-	if productID <= 0 {
-		productID = 1 // Default product ID - API requires it but returns all lists
-	}
-	path := fmt.Sprintf("/mobile-services/lists/v3/lists?productId=%d", productID)
+// GetShoppingLists retrieves all favorite lists for the authenticated user.
+// The productID parameter is ignored and kept for backwards compatibility; pass 0.
+func (c *Client) GetShoppingLists(ctx context.Context, _ int) ([]ShoppingList, error) {
+	const query = `query FetchFavoriteLists($ids: [String!]!) {
+  favoriteListV2(ids: $ids) {
+    id
+    description
+    totalSize
+  }
+}`
 
-	var result []listResponse
-	if err := c.DoRequest(ctx, http.MethodGet, path, nil, &result); err != nil {
+	// An empty (non-null) ids array returns all lists.
+	variables := map[string]any{"ids": []string{}}
+
+	var result struct {
+		FavoriteListV2 []struct {
+			ID          string `json:"id"`
+			Description string `json:"description"`
+			TotalSize   int    `json:"totalSize"`
+		} `json:"favoriteListV2"`
+	}
+	if err := c.DoGraphQL(ctx, query, variables, &result); err != nil {
 		return nil, fmt.Errorf("get shopping lists failed: %w", err)
 	}
 
-	lists := make([]ShoppingList, 0, len(result))
-	for _, r := range result {
+	lists := make([]ShoppingList, 0, len(result.FavoriteListV2))
+	for _, r := range result.FavoriteListV2 {
 		lists = append(lists, ShoppingList{
 			ID:        r.ID,
 			Name:      r.Description,
-			ItemCount: r.ItemCount,
+			ItemCount: r.TotalSize,
 		})
 	}
 
@@ -96,8 +94,9 @@ func (c *Client) GetShoppingListItems(ctx context.Context, listID string) ([]Lis
 		return nil, fmt.Errorf("get shopping list items failed: %w", err)
 	}
 
-	if len(arrResult.FavoriteListV2) == 0 {
-		return nil, fmt.Errorf("list %s not found", listID)
+	// Check the ID: callers delete and order based on these items.
+	if len(arrResult.FavoriteListV2) == 0 || !strings.EqualFold(arrResult.FavoriteListV2[0].ID, listID) {
+		return nil, fmt.Errorf("list %q not found", listID)
 	}
 
 	raw := arrResult.FavoriteListV2[0].Items
@@ -111,26 +110,6 @@ func (c *Client) GetShoppingListItems(ctx context.Context, listID string) ([]Lis
 	}
 
 	return items, nil
-}
-
-// getShoppingList retrieves the first (default) favorite list with its items populated.
-func (c *Client) getShoppingList(ctx context.Context) (*ShoppingList, error) {
-	lists, err := c.GetShoppingLists(ctx, 0)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(lists) == 0 {
-		return nil, fmt.Errorf("no shopping lists found")
-	}
-
-	items, err := c.GetShoppingListItems(ctx, lists[0].ID)
-	if err != nil {
-		return nil, err
-	}
-	lists[0].Items = items
-
-	return &lists[0], nil
 }
 
 // AddToShoppingList adds products to the main shopping list (v2).
@@ -249,6 +228,11 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 		return fmt.Errorf("none of the specified products found in list")
 	}
 
+	return c.deleteFavoriteListItems(ctx, listID, itemIDs)
+}
+
+// deleteFavoriteListItems removes items from a favorite list by item ID.
+func (c *Client) deleteFavoriteListItems(ctx context.Context, listID string, itemIDs []string) error {
 	const mutation = `mutation DeleteProductsFromFavoriteList($favoriteListId: String!, $itemIds: [String!]!) {
   favoriteListProductsDeleteV2(id: $favoriteListId, itemIds: $itemIds) {
     status
@@ -279,54 +263,37 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 	return nil
 }
 
-// CheckShoppingListItem marks an item as checked (picked) or unchecked.
-// Checked items are typically displayed differently in the app UI.
-func (c *Client) CheckShoppingListItem(ctx context.Context, itemID string, checked bool) error {
-	body := map[string]any{
-		"checked": checked,
-	}
-
-	path := fmt.Sprintf("/mobile-services/lists/v3/lists/items/%s", itemID)
-	if err := c.DoRequest(ctx, http.MethodPatch, path, body, nil); err != nil {
-		return fmt.Errorf("check shopping list item failed: %w", err)
-	}
-
-	return nil
-}
-
-// ClearShoppingList removes all items from the shopping list.
-func (c *Client) ClearShoppingList(ctx context.Context) error {
-	list, err := c.getShoppingList(ctx)
+// ClearFavoriteList removes all items from a named favorite list.
+// Use GetShoppingLists to get list IDs.
+func (c *Client) ClearFavoriteList(ctx context.Context, listID string) error {
+	items, err := c.GetShoppingListItems(ctx, listID)
 	if err != nil {
 		return err
 	}
-
-	var productIDs []int
-	for _, item := range list.Items {
-		if item.ProductID > 0 {
-			productIDs = append(productIDs, item.ProductID)
-		}
-	}
-
-	if len(productIDs) == 0 {
+	if len(items) == 0 {
 		return nil
 	}
 
-	return c.RemoveFromFavoriteList(ctx, list.ID, productIDs)
+	itemIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		itemIDs = append(itemIDs, item.ID)
+	}
+
+	return c.deleteFavoriteListItems(ctx, listID, itemIDs)
 }
 
-// ShoppingListToOrder adds all unchecked product items from the shopping list to the order.
-// Free-text items (without ProductID) are skipped. This is useful for quickly
-// converting your shopping list into an order.
-func (c *Client) ShoppingListToOrder(ctx context.Context) error {
-	list, err := c.getShoppingList(ctx)
+// FavoriteListToOrder adds all products from a named favorite list to the order.
+// Items without a ProductID are skipped. For products already in the order, the
+// list quantity replaces the order quantity. Use GetShoppingLists to get list IDs.
+func (c *Client) FavoriteListToOrder(ctx context.Context, listID string) error {
+	items, err := c.GetShoppingListItems(ctx, listID)
 	if err != nil {
 		return err
 	}
 
 	var orderItems []OrderItem
-	for _, item := range list.Items {
-		if !item.Checked && item.ProductID > 0 {
+	for _, item := range items {
+		if item.ProductID > 0 {
 			orderItems = append(orderItems, OrderItem{
 				ProductID: item.ProductID,
 				Quantity:  item.Quantity,

@@ -422,28 +422,9 @@ GET /mobile-services/order/v1/<orderId>/checkout
 
 ## Shopping Lists
 
-### Get All Lists (v3)
+### Get All Lists
 
-```
-GET /mobile-services/lists/v3/lists?productId=<id>
-```
-
-Note: The `productId` parameter is required but returns all lists regardless of value.
-
-**Response:**
-```json
-[
-  {
-    "id": "305e6a50-a970-457b-8831-409f572832d4",
-    "description": "My List",
-    "itemCount": 4,
-    "hasFavoriteProduct": false,
-    "productImages": [
-      [{"width": 80, "height": 80, "url": "https://static.ah.nl/..."}]
-    ]
-  }
-]
-```
+Use the GraphQL query [FetchFavoriteLists](#fetchfavoritelists) with empty `ids`. The former REST endpoint `GET /mobile-services/lists/v3/lists?productId=<id>` returns 404 (seen 2026-12-23).
 
 ### Add Items to Shopping List (v2)
 
@@ -761,7 +742,7 @@ apollographql-client-version: 9.28-260102201630
 | FetchPurchaseStampServerTime | Purchase stamp time | |
 | FetchSmartLane | Smart suggestions lane | |
 | FetchMyListBasket | Get basket/order with product details | |
-| FetchFavoriteLists | Get user's favorite lists | |
+| FetchFavoriteLists | Get user's favorite lists | ✅ Implemented |
 | FetchBonusBoxOffers | Personal bonus box promotions | |
 | FetchRecommendedRecipes | Recipe recommendations | |
 | FetchOrderMinimumValueLimits | Order minimum value check | |
@@ -1336,7 +1317,7 @@ query FetchMyListBasket($input: BasketInput, $states: [BonusSegmentState!]) {
 
 #### FetchFavoriteLists
 
-Fetches the user's favorite (named) lists with metadata.
+Fetches the user's favorite (named) lists with metadata. `ids` is required; an empty array returns all lists. `productIds` can be omitted.
 
 ```graphql
 query FetchFavoriteLists($ids: [String!]!, $productIds: [Int!]!) {

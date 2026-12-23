@@ -40,4 +40,4 @@ go test -tags integration -run TestGetBonusProductsBatch -v -count=1 ./...
 
 **Types** (`types.go`): All public types. Internal API response types (e.g., `productResponse`) live in their respective feature files with `toProduct()`-style converters to public types.
 
-**CLI** (`cmd/appie/`): Unified CLI with subcommands (`login`, `receipt`). Dev tools in `cmd/dev/` are gitignored.
+**CLI** (`cmd/appie/`): `appie <noun> <verb>` (`order`, `receipt`, `shoplist`, ...), plus `login` and `update`. `run()` in `main.go` parses and rejects leftover arguments; test command lines through it. Load the `cli-ux` skill before adding commands. Dev tools in `cmd/dev/` are gitignored.

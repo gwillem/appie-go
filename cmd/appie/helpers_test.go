@@ -177,14 +177,3 @@ func TestChangeOrder(t *testing.T) {
 		})
 	}
 }
-
-func TestOrderUnknownArgument(t *testing.T) {
-	for arg, want := range map[string]string{
-		"123": `unknown argument "123", did you mean: appie order show 123`,
-		"rm":  `unknown command "rm", see: appie order --help`,
-	} {
-		if err := (&orderCommand{}).Execute([]string{arg, "9"}); err == nil || err.Error() != want {
-			t.Errorf("%s: got %v, want %s", arg, err, want)
-		}
-	}
-}

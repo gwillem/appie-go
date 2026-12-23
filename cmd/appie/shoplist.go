@@ -10,15 +10,17 @@ import (
 )
 
 type shoppingListCommand struct {
-	Show shoppingListShowCommand `command:"show" description:"Show items in a list"`
-	Add  shoppingListAddCommand  `command:"add" description:"Add a product to a list"`
-	Rm   shoppingListRmCommand   `command:"rm" description:"Remove an item from a list"`
+	List   shoppingListListCommand   `command:"list" description:"List shopping lists"`
+	Show   shoppingListShowCommand   `command:"show" description:"Show items in a shopping list"`
+	Add    shoppingListAddCommand    `command:"add" description:"Add a product to a shopping list"`
+	Remove shoppingListRemoveCommand `command:"remove" description:"Remove a product from a shopping list"`
 }
 
-func (cmd *shoppingListCommand) Execute(args []string) error {
-	if len(args) > 0 {
-		return fmt.Errorf("unknown argument %q, did you mean: appie list show %s", args[0], args[0])
-	}
+// list subcommand
+
+type shoppingListListCommand struct{}
+
+func (cmd *shoppingListListCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err
@@ -182,16 +184,16 @@ func (cmd *shoppingListAddCommand) Execute(args []string) error {
 	return nil
 }
 
-// rm subcommand
+// remove subcommand
 
-type shoppingListRmCommand struct {
+type shoppingListRemoveCommand struct {
 	Args struct {
 		ListID    string `positional-arg-name:"list-id" required:"true"`
 		ProductID int    `positional-arg-name:"product-id" required:"true"`
 	} `positional-args:"yes"`
 }
 
-func (cmd *shoppingListRmCommand) Execute(args []string) error {
+func (cmd *shoppingListRemoveCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err

@@ -22,31 +22,6 @@ type orderCommand struct {
 	Remove orderRemoveCommand `command:"remove" description:"Remove a product from an order"`
 }
 
-func (cmd *orderCommand) Execute(args []string) error {
-	if len(args) > 0 {
-		if _, err := strconv.Atoi(args[0]); err != nil {
-			return fmt.Errorf("unknown command %q, see: appie order --help", args[0])
-		}
-		return fmt.Errorf("unknown argument %q, did you mean: appie order show %s", args[0], args[0])
-	}
-	ctx, client, err := orderSetup()
-	if err != nil {
-		return err
-	}
-
-	fulfillments, err := client.GetFulfillments(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get orders: %w", err)
-	}
-
-	if len(fulfillments) == 0 {
-		fmt.Println("No open orders")
-		return nil
-	}
-
-	return printFulfillmentList(fulfillments)
-}
-
 func printFulfillmentList(fulfillments []appie.Fulfillment) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintf(w, "\t%s\t%s\t%s\t%s\t\n", "Order", "Status", "Delivery", "Total")
@@ -177,7 +152,7 @@ type orderListCommand struct {
 	Open   bool `long:"open" description:"Show open orders (default)"`
 	Closed bool `long:"closed" description:"Show closed/delivered orders"`
 	All    bool `long:"all" description:"Show both open and closed orders"`
-	N      int  `short:"n" default:"25" description:"Number of orders to show"`
+	Limit  int  `short:"n" long:"limit" default:"25" description:"Number of orders to show"`
 }
 
 func (cmd *orderListCommand) Execute(args []string) error {
@@ -197,11 +172,11 @@ func (cmd *orderListCommand) Execute(args []string) error {
 	}
 
 	if cmd.All {
-		open, err := client.GetFulfillments(ctx, appie.WithSize(cmd.N))
+		open, err := client.GetFulfillments(ctx, appie.WithSize(cmd.Limit))
 		if err != nil {
 			return fmt.Errorf("failed to get open orders: %w", err)
 		}
-		closed, err := client.GetFulfillments(ctx, appie.WithStatus(appie.FulfillmentClosed), appie.WithSize(cmd.N))
+		closed, err := client.GetFulfillments(ctx, appie.WithStatus(appie.FulfillmentClosed), appie.WithSize(cmd.Limit))
 		if err != nil {
 			return fmt.Errorf("failed to get closed orders: %w", err)
 		}
@@ -219,7 +194,7 @@ func (cmd *orderListCommand) Execute(args []string) error {
 		opts = append(opts, appie.WithStatus(appie.FulfillmentClosed))
 		emptyMsg = "No closed orders"
 	}
-	opts = append(opts, appie.WithSize(cmd.N))
+	opts = append(opts, appie.WithSize(cmd.Limit))
 
 	fulfillments, err := client.GetFulfillments(ctx, opts...)
 	if err != nil {

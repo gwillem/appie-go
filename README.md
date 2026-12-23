@@ -132,12 +132,12 @@ appie search --bonus "kaas"           # only bonus products
 appie koopjes 3521GZ                  # by postal code
 
 # Receipts
-appie receipt                          # list recent receipts
+appie receipt list                     # list recent receipts
 appie receipt show <transaction-id>    # show items, discounts, payment
+appie receipt download <transaction-id> # save as PDF
 
 # Orders
-appie order                            # list open orders
-appie order list                       # same as above
+appie order list                       # list open orders
 appie order list --closed [-n 25]      # show last 25 delivered orders
 appie order list --all                 # show open + closed orders
 appie order show <order-id>            # show order contents
@@ -145,10 +145,10 @@ appie order add <order-id> <product>   # add product (by ID or search term)
 appie order remove <order-id> <product-id> # remove product
 
 # Shopping lists
-appie list                             # list all shopping lists
-appie list show <list-id>              # show items in a list
-appie list add <list-id> <product>     # add product (by ID or search term)
-appie list rm <list-id> <product-id>   # remove product
+appie shoplist list                    # list all shopping lists
+appie shoplist show <list-id>          # show items in a list
+appie shoplist add <list-id> <product> # add product (by ID or search term)
+appie shoplist remove <list-id> <product-id> # remove product
 ```
 
 Config is stored at `~/.config/appie/config.json` (or `$XDG_CONFIG_HOME/appie/config.json`). Override with `-c`.

@@ -176,19 +176,26 @@ func NewWithConfig(configPath string, opts ...Option) (*Client, error) {
 }
 
 func (c *Client) readConfig() (config, error) {
-	var cfg config
 	if c.configPath == "" {
-		return cfg, fmt.Errorf("no config path set")
+		return config{}, fmt.Errorf("no config path set")
 	}
 
-	data, err := os.ReadFile(c.configPath)
-	if err != nil {
-		return cfg, err
+	for attempt := 1; ; attempt++ {
+		data, err := os.ReadFile(c.configPath)
+		if err != nil {
+			return config{}, err
+		}
+		var cfg config
+		err = json.Unmarshal(data, &cfg)
+		if err == nil {
+			return cfg, nil
+		}
+		// Another process may be halfway through saving the file, so try again.
+		if attempt == 5 {
+			return config{}, fmt.Errorf("failed to parse config: %w", err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return cfg, fmt.Errorf("failed to parse config: %w", err)
-	}
-	return cfg, nil
 }
 
 // loadConfig loads the configuration from the config file.
@@ -234,33 +241,7 @@ func (c *Client) saveConfig() error {
 		return err
 	}
 
-	return writeFileAtomic(c.configPath, data)
-}
-
-// writeFileAtomic replaces path through a rename, so other processes never read
-// a partial file.
-func writeFileAtomic(path string, data []byte) error {
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		path = target // replace the file, not the symlink to it
-	}
-
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*") // created with mode 0600
-	if err == nil {
-		defer os.Remove(tmp.Name()) //nolint:errcheck // already renamed on success
-		_, err = tmp.Write(data)
-		if cerr := tmp.Close(); err == nil {
-			err = cerr
-		}
-		if err == nil {
-			err = os.Rename(tmp.Name(), path)
-		}
-	}
-	if err != nil {
-		// Renaming fails for a bind-mounted file or a read-only directory.
-		// Write in place, because losing a rotated refresh token is worse.
-		return os.WriteFile(path, data, 0o600)
-	}
-	return nil
+	return os.WriteFile(c.configPath, data, 0o600)
 }
 
 // IsAuthenticated returns true if the client has an access token.
@@ -292,7 +273,8 @@ func (c *Client) setHeaders(req *http.Request) {
 	c.mu.RUnlock()
 }
 
-// refreshTimeout bounds a token refresh, which outlives the request that started it.
+// refreshTimeout bounds a token refresh, which outlives the request that started
+// it. It separately bounds the wait for a refresh by another process.
 const refreshTimeout = 30 * time.Second
 
 // ensureFreshToken refreshes the access token if it has expired and a refresh token is available.
@@ -333,8 +315,6 @@ func (c *Client) needsRefresh() bool {
 // it fails, requests proceed with the expired token and the API returns an
 // appropriate error.
 func (c *Client) runRefresh(ctx context.Context, done chan struct{}) {
-	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
-	defer cancel()
 	defer func() {
 		c.refreshMu.Lock()
 		c.refreshDone = nil
@@ -345,8 +325,10 @@ func (c *Client) runRefresh(ctx context.Context, done chan struct{}) {
 	if c.configPath != "" {
 		// Other processes may share the config file and its refresh token. If the
 		// lock file cannot be created, refresh without it.
-		lock := flock.New(c.configPath + ".lock")
-		if locked, _ := lock.TryLockContext(ctx, 50*time.Millisecond); locked {
+		lock := flock.New(lockPath(c.configPath))
+		lockCtx, cancel := context.WithTimeout(ctx, refreshTimeout)
+		defer cancel()
+		if locked, _ := lock.TryLockContext(lockCtx, 50*time.Millisecond); locked {
 			defer lock.Unlock() //nolint:errcheck
 		}
 		c.adoptSavedTokens()
@@ -355,9 +337,20 @@ func (c *Client) runRefresh(ctx context.Context, done chan struct{}) {
 		}
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
 	if err := c.refreshAccessToken(ctx); err == nil {
 		_ = c.saveConfig()
 	}
+}
+
+// lockPath returns the lock file for a config file. Symlinks are resolved, so
+// processes that reach the file through different paths share one lock.
+func lockPath(configPath string) string {
+	if target, err := filepath.EvalSymlinks(configPath); err == nil {
+		configPath = target
+	}
+	return configPath + ".lock"
 }
 
 // adoptSavedTokens takes over the tokens from the config file if another process
@@ -370,7 +363,8 @@ func (c *Client) adoptSavedTokens() {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if cfg.MemberID == c.memberID && cfg.AccessToken != "" && cfg.ExpiresAt.After(c.expiresAt) {
+	loggedIn := c.refreshToken != "" // false after Logout
+	if loggedIn && cfg.MemberID == c.memberID && cfg.AccessToken != "" && cfg.ExpiresAt.After(c.expiresAt) {
 		c.accessToken = cfg.AccessToken
 		c.refreshToken = cfg.RefreshToken
 		c.expiresAt = cfg.ExpiresAt

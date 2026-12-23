@@ -462,7 +462,49 @@ func TestRefreshAcrossProcesses(t *testing.T) {
 	}
 }
 
-func TestSaveConfigKeepsSymlink(t *testing.T) {
+func TestSaveConfigKeepsFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := New(WithConfigPath(path), WithTokens("access", "refresh")).saveConfig(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A new file would change the owner when appie runs as another user, e.g. with sudo.
+	if !os.SameFile(before, after) {
+		t.Error("saveConfig replaced the config file instead of updating it")
+	}
+}
+
+func TestLoadConfigDuringSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil { // truncated, as during a save
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(10 * time.Millisecond)
+		if err := New(WithConfigPath(path), WithTokens("access", "refresh")).saveConfig(); err != nil {
+			t.Error(err)
+		}
+	}()
+	client, err := NewWithConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client.accessToken != "access" {
+		t.Errorf("got access token %q, want access", client.accessToken)
+	}
+}
+
+func TestRefreshLockResolvesSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	target, link := filepath.Join(dir, "target.json"), filepath.Join(dir, "config.json")
 	if err := os.WriteFile(target, []byte(`{}`), 0o600); err != nil {
@@ -471,18 +513,30 @@ func TestSaveConfigKeepsSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skip(err)
 	}
-	if err := New(WithConfigPath(link), WithTokens("access", "refresh")).saveConfig(); err != nil {
-		t.Fatal(err)
+	if a, b := lockPath(link), lockPath(target); a != b {
+		t.Errorf("symlink locks %q, target locks %q", a, b)
 	}
-	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Errorf("config symlink was replaced (err=%v)", err)
+}
+
+func TestLogoutDuringRefresh(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	client := expiredClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		if err := json.NewEncoder(w).Encode(token{AccessToken: "access-v2", RefreshToken: "refresh-v2", ExpiresIn: 3600}); err != nil {
+			t.Error(err)
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil) }()
+	<-started
+	client.Logout()
+	close(release)
+	if err := <-done; err != nil {
+		t.Error(err)
 	}
-	saved, err := NewWithConfig(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if saved.accessToken != "access" {
-		t.Errorf("symlink target has access token %q, want access", saved.accessToken)
+	if client.IsAuthenticated() {
+		t.Error("refresh logged the client in again after Logout")
 	}
 }
 

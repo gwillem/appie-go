@@ -22,31 +22,6 @@ type orderCommand struct {
 	Remove orderRemoveCommand `command:"remove" description:"Remove a product from an order"`
 }
 
-func (cmd *orderCommand) Execute(args []string) error {
-	if len(args) > 0 {
-		if _, err := strconv.Atoi(args[0]); err != nil {
-			return fmt.Errorf("unknown command %q, see: appie order --help", args[0])
-		}
-		return fmt.Errorf("unknown argument %q, did you mean: appie order show %s", args[0], args[0])
-	}
-	ctx, client, err := orderSetup()
-	if err != nil {
-		return err
-	}
-
-	fulfillments, err := client.GetFulfillments(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get orders: %w", err)
-	}
-
-	if len(fulfillments) == 0 {
-		fmt.Println("No open orders")
-		return nil
-	}
-
-	return printFulfillmentList(fulfillments)
-}
-
 func printFulfillmentList(fulfillments []appie.Fulfillment) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
 	fmt.Fprintf(w, "\t%s\t%s\t%s\t%s\t\n", "Order", "Status", "Delivery", "Total")
@@ -119,6 +94,65 @@ func changeOrder(ctx context.Context, stderr io.Writer, client *appie.Client, fu
 	return err
 }
 
+// orderTotals returns the total and discount from the order summary, or else from
+// the fulfillment.
+func orderTotals(order *appie.Order, f *appie.Fulfillment) (total, discount float64) {
+	total, discount = order.TotalPrice, order.TotalDiscount
+	if total == 0 && f != nil && f.TotalPrice > 0 {
+		total = f.TotalPrice
+		if subtotal := order.Subtotal(); subtotal > total {
+			discount = subtotal - total
+		}
+	}
+	return total, discount
+}
+
+// restOrderDetail is a FulfillmentDetail without the fields that are unknown for a
+// REST order. Its own fields replace the embedded ones in the JSON.
+type restOrderDetail struct {
+	*appie.FulfillmentDetail
+	Cancellable *bool    `json:"cancellable,omitempty"` // never known
+	Discount    *float64 `json:"discount,omitempty"`
+	TotalPrice  *float64 `json:"totalPrice,omitempty"`
+}
+
+// orderToDetail converts a REST order, so order show --json has one format. f is
+// nil for an order that is not submitted.
+func orderToDetail(order *appie.Order, f *appie.Fulfillment, orderID int) restOrderDetail {
+	d := restOrderDetail{FulfillmentDetail: &appie.FulfillmentDetail{
+		OrderID:             orderID,
+		PriceBeforeDiscount: order.Subtotal(),
+		OrderLines:          make([]appie.OrderLine, 0, len(order.Items)),
+	}}
+	// AH has no order summary for most submitted orders.
+	if total, discount := orderTotals(order, f); total > 0 {
+		d.TotalPrice, d.Discount = &total, &discount
+	}
+	if f != nil {
+		d.ClosingDateTime, d.Reopenable, d.Delivery = f.ClosingDateTime, f.Reopenable, f.Delivery
+		d.Delivery.Status = f.Status
+	} else {
+		d.Delivery.Status = order.State
+	}
+	for _, item := range order.Items {
+		p := &appie.OrderLineProduct{ID: item.ProductID}
+		if item.Product != nil {
+			p.Title = item.Product.Title
+			p.Brand = item.Product.Brand
+			p.SalesUnitSize = item.Product.UnitSize
+			p.Category = item.Product.Category
+			p.CurrentPrice = item.Product.Price.Now
+			p.WasPrice = item.Product.Price.Was
+			p.ListPrice = max(p.CurrentPrice, p.WasPrice)
+			if len(item.Product.Images) > 0 {
+				p.ImageURL = item.Product.Images[0].URL
+			}
+		}
+		d.OrderLines = append(d.OrderLines, appie.OrderLine{Quantity: item.Quantity, Product: p})
+	}
+	return d
+}
+
 func printOrder(order *appie.Order, f *appie.Fulfillment) error {
 	fmt.Printf("Order %s  %s\n", order.ID, order.State)
 
@@ -152,16 +186,7 @@ func printOrder(order *appie.Order, f *appie.Fulfillment) error {
 		fmt.Fprintf(w, "  %d\t%s\t%s\t%d\t%6.2f%s\n", item.ProductID, item.Product.Title, item.Product.UnitSize, item.Quantity, linePrice, bonus)
 	}
 
-	// Use API-provided totals (from order summary or fulfillment)
-	total := order.TotalPrice
-	discount := order.TotalDiscount
-	if total == 0 && f != nil && f.TotalPrice > 0 {
-		total = f.TotalPrice
-		subtotal := order.Subtotal()
-		if subtotal > total {
-			discount = subtotal - total
-		}
-	}
+	total, discount := orderTotals(order, f)
 
 	fmt.Fprintf(w, "\t\t\t\t──────\n")
 	if discount > 0 {
@@ -177,7 +202,8 @@ type orderListCommand struct {
 	Open   bool `long:"open" description:"Show open orders (default)"`
 	Closed bool `long:"closed" description:"Show closed/delivered orders"`
 	All    bool `long:"all" description:"Show both open and closed orders"`
-	N      int  `short:"n" default:"25" description:"Number of orders to show"`
+	Limit  int  `short:"n" long:"limit" default:"25" description:"Number of orders to show"`
+	JSON   bool `long:"json" description:"Output JSON"`
 }
 
 func (cmd *orderListCommand) Execute(args []string) error {
@@ -197,15 +223,18 @@ func (cmd *orderListCommand) Execute(args []string) error {
 	}
 
 	if cmd.All {
-		open, err := client.GetFulfillments(ctx, appie.WithSize(cmd.N))
+		open, err := client.GetFulfillments(ctx, appie.WithSize(cmd.Limit))
 		if err != nil {
 			return fmt.Errorf("failed to get open orders: %w", err)
 		}
-		closed, err := client.GetFulfillments(ctx, appie.WithStatus(appie.FulfillmentClosed), appie.WithSize(cmd.N))
+		closed, err := client.GetFulfillments(ctx, appie.WithStatus(appie.FulfillmentClosed), appie.WithSize(cmd.Limit))
 		if err != nil {
 			return fmt.Errorf("failed to get closed orders: %w", err)
 		}
 		all := append(open, closed...)
+		if cmd.JSON {
+			return printJSON(os.Stdout, all)
+		}
 		if len(all) == 0 {
 			fmt.Println("No orders found")
 			return nil
@@ -219,11 +248,14 @@ func (cmd *orderListCommand) Execute(args []string) error {
 		opts = append(opts, appie.WithStatus(appie.FulfillmentClosed))
 		emptyMsg = "No closed orders"
 	}
-	opts = append(opts, appie.WithSize(cmd.N))
+	opts = append(opts, appie.WithSize(cmd.Limit))
 
 	fulfillments, err := client.GetFulfillments(ctx, opts...)
 	if err != nil {
 		return fmt.Errorf("failed to get orders: %w", err)
+	}
+	if cmd.JSON {
+		return printJSON(os.Stdout, fulfillments)
 	}
 	if len(fulfillments) == 0 {
 		fmt.Println(emptyMsg)
@@ -235,6 +267,7 @@ func (cmd *orderListCommand) Execute(args []string) error {
 // show subcommand
 
 type orderShowCommand struct {
+	JSON bool `long:"json" description:"Output JSON"`
 	Args struct {
 		OrderID int `positional-arg-name:"order-id" required:"true"`
 	} `positional-args:"yes"`
@@ -253,16 +286,19 @@ func (cmd *orderShowCommand) Execute(args []string) error {
 
 	f := findFulfillment(fulfillments, strconv.Itoa(cmd.Args.OrderID))
 	if !hasFulfillmentDetail(f) {
-		return showOrderViaREST(ctx, client, f, cmd.Args.OrderID)
+		return showOrderViaREST(ctx, client, f, cmd.Args.OrderID, cmd.JSON)
 	}
 
 	detail, err := client.GetFulfillmentDetail(ctx, cmd.Args.OrderID)
 	if errors.Is(err, appie.ErrOrderNotFound) {
 		// Not submitted yet, such as the active cart.
-		return showOrderViaREST(ctx, client, nil, cmd.Args.OrderID)
+		return showOrderViaREST(ctx, client, nil, cmd.Args.OrderID, cmd.JSON)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to get order details: %w", err)
+	}
+	if cmd.JSON {
+		return printJSON(os.Stdout, detail)
 	}
 	return printFulfillmentDetail(os.Stdout, detail)
 }
@@ -275,7 +311,7 @@ func hasFulfillmentDetail(f *appie.Fulfillment) bool {
 	return f == nil || f.Status == string(appie.FulfillmentSubmittedWithETA)
 }
 
-func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfillment, orderID int) error {
+func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfillment, orderID int, asJSON bool) error {
 	order, err := client.GetOrderDetails(ctx, orderID)
 	if err != nil {
 		return fmt.Errorf("failed to get order details: %w", err)
@@ -287,6 +323,9 @@ func showOrderViaREST(ctx context.Context, client *appie.Client, f *appie.Fulfil
 		order.TotalDiscount = summary.TotalDiscount
 	}
 
+	if asJSON {
+		return printJSON(os.Stdout, orderToDetail(order, f, orderID))
+	}
 	return printOrder(order, f)
 }
 

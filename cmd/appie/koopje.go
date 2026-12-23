@@ -8,24 +8,27 @@ import (
 	appie "github.com/gwillem/appie-go"
 )
 
-type koopjesCommand struct {
-	Args struct {
-		PostalCode string `positional-arg-name:"postcode" required:"true" description:"Postal code (e.g. 3521GZ)"`
-	} `positional-args:"yes"`
+type koopjeCommand struct {
+	List koopjeListCommand `command:"list" description:"List last-chance bargains at the nearest store"`
 }
 
-func (cmd *koopjesCommand) Execute(args []string) error {
+type koopjeListCommand struct {
+	PostalCode string `long:"postcode" required:"true" description:"Postal code (e.g. 3521GZ)"`
+	JSON       bool   `long:"json" description:"Output JSON"`
+}
+
+func (cmd *koopjeListCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err
 	}
 
-	stores, err := client.SearchStores(ctx, cmd.Args.PostalCode)
+	stores, err := client.SearchStores(ctx, cmd.PostalCode)
 	if err != nil {
 		return fmt.Errorf("store search failed: %w", err)
 	}
 	if len(stores) == 0 {
-		return fmt.Errorf("no stores found near %q", cmd.Args.PostalCode)
+		return fmt.Errorf("no stores found near %q", cmd.PostalCode)
 	}
 
 	store := stores[0]
@@ -37,6 +40,9 @@ func (cmd *koopjesCommand) Execute(args []string) error {
 		return fmt.Errorf("failed to get bargains: %w", err)
 	}
 
+	if cmd.JSON {
+		return printJSON(os.Stdout, bargains)
+	}
 	if len(bargains) == 0 {
 		fmt.Println("No bargains available at this store right now.")
 		return nil

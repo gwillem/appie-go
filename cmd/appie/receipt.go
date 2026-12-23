@@ -18,24 +18,32 @@ func trimMillis(s string) string {
 }
 
 type receiptCommand struct {
-	Show receiptShowCommand `command:"show" description:"Show items for a receipt"`
-	PDF  receiptPDFCommand  `command:"pdf" description:"Download receipt as PDF"`
-	N    int                `short:"n" default:"20" description:"Number of recent receipts to show"`
+	List     receiptListCommand     `command:"list" description:"List recent receipts"`
+	Show     receiptShowCommand     `command:"show" description:"Show items for a receipt"`
+	Download receiptDownloadCommand `command:"download" description:"Download a receipt as PDF"`
 }
 
-func (cmd *receiptCommand) Execute(args []string) error {
-	if len(args) > 0 {
-		return fmt.Errorf("unknown argument %q, did you mean: appie receipt show %s", args[0], args[0])
-	}
+// list subcommand
+
+type receiptListCommand struct {
+	Limit int  `short:"n" long:"limit" default:"20" description:"Number of receipts to show"`
+	JSON  bool `long:"json" description:"Output JSON"`
+}
+
+func (cmd *receiptListCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err
 	}
-	return listReceipts(ctx, client, cmd.N)
+	return listReceipts(ctx, client, cmd.Limit, cmd.JSON)
 }
 
-func listReceipts(ctx context.Context, client *appie.Client, n int) error {
+func listReceipts(ctx context.Context, client *appie.Client, n int, asJSON bool) error {
+	receipts := []appie.Receipt{}
 	if n <= 0 {
+		if asJSON {
+			return printJSON(os.Stdout, receipts)
+		}
 		return nil
 	}
 
@@ -44,10 +52,17 @@ func listReceipts(ctx context.Context, client *appie.Client, n int) error {
 		if err != nil {
 			return fmt.Errorf("failed to get receipts: %w", err)
 		}
-		fmt.Printf("%-20s %s %6.2f\n", r.TransactionID, trimMillis(r.Date), r.TotalAmount)
+		if asJSON {
+			receipts = append(receipts, r)
+		} else {
+			fmt.Printf("%-20s %s %6.2f\n", r.TransactionID, trimMillis(r.Date), r.TotalAmount)
+		}
 		if count++; count == n {
 			break
 		}
+	}
+	if asJSON {
+		return printJSON(os.Stdout, receipts)
 	}
 	if count == 0 {
 		fmt.Println("No receipts found")
@@ -59,6 +74,7 @@ func listReceipts(ctx context.Context, client *appie.Client, n int) error {
 // show subcommand
 
 type receiptShowCommand struct {
+	JSON bool `long:"json" description:"Output JSON"`
 	Args struct {
 		TransactionID string `positional-arg-name:"transaction-id" required:"true"`
 	} `positional-args:"yes"`
@@ -69,19 +85,19 @@ func (cmd *receiptShowCommand) Execute(args []string) error {
 	if err != nil {
 		return err
 	}
-	return showReceipt(ctx, client, cmd.Args.TransactionID)
+	return showReceipt(ctx, client, cmd.Args.TransactionID, cmd.JSON)
 }
 
-// pdf subcommand
+// download subcommand
 
-type receiptPDFCommand struct {
+type receiptDownloadCommand struct {
 	Output string `short:"o" long:"output" description:"Output file path (default: <id>.pdf)"`
 	Args   struct {
 		TransactionID string `positional-arg-name:"transaction-id" required:"true"`
 	} `positional-args:"yes"`
 }
 
-func (cmd *receiptPDFCommand) Execute(args []string) error {
+func (cmd *receiptDownloadCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err
@@ -104,23 +120,33 @@ func (cmd *receiptPDFCommand) Execute(args []string) error {
 	return nil
 }
 
-func showReceipt(ctx context.Context, client *appie.Client, id string) error {
+func showReceipt(ctx context.Context, client *appie.Client, id string, asJSON bool) error {
 	receipt, err := client.GetReceipt(ctx, id)
 	if err != nil {
 		return fmt.Errorf("failed to get receipt: %w", err)
 	}
 
-	fmt.Printf("Receipt %s\n", receipt.TransactionID)
-	// The receipt itself has no date, so look it up in the list.
+	// The receipt itself has no date and total, so look them up in the list.
+	for _, p := range receipt.Payments {
+		receipt.TotalAmount += p.Amount
+	}
 	for r, err := range client.Receipts(ctx) {
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to look up the receipt date: %v\n", err)
+			fmt.Fprintf(os.Stderr, "failed to look up the receipt date and total: %v\n", err)
 			break
 		}
 		if r.TransactionID == id {
-			fmt.Printf("Date:  %s\n", trimMillis(r.Date))
+			receipt.Date, receipt.TotalAmount = r.Date, r.TotalAmount
 			break
 		}
+	}
+	if asJSON {
+		return printJSON(os.Stdout, receipt)
+	}
+
+	fmt.Printf("Receipt %s\n", receipt.TransactionID)
+	if receipt.Date != "" {
+		fmt.Printf("Date:  %s\n", trimMillis(receipt.Date))
 	}
 	fmt.Println()
 

@@ -11,19 +11,27 @@ appie [options] <command>
 
 ## Command conventions
 
-All resource commands follow a consistent pattern:
+Commands have the form `appie <noun> <verb>`:
 
 ```
-appie <resource>                              Overview (list all)
-appie <resource> show <target>                Detail view for one item
-appie <resource> add <target> <item> [flags]  Add item to target
-appie <resource> rm <target> <item>           Remove item from target
+appie <noun>                               Show the available commands
+appie <noun> list [flags]                  List items, with their IDs
+appie <noun> show <id>                     Show one item
+appie <noun> add <id> <product> [flags]    Add a product to an order or list
+appie <noun> remove <id> <product-id>      Remove a product from an order or list
 ```
 
-- Bare command always shows an overview/list, including IDs for use with subcommands.
-- Mutations always require an explicit target ID as the first positional arg.
-- `<target>` IDs must be specified in full (order IDs are integers, list IDs are UUIDs).
-- `<item>` can be a numeric product ID or a search term (resolved to a single match).
+- Every command has one name, without aliases or abbreviations.
+- IDs must be specified in full (order IDs are integers, list IDs are UUIDs).
+- `<product>` can be a numeric product ID or a search term (resolved to a single match).
+- Unexpected arguments are an error.
+- Commands that read data (`list`, `show`, `search`) take `--json`. It prints a JSON array for `list` and `search` and one object for `show`, with the field names of the Go types in `types.go` and `koopjes.go`. An empty result is `[]`. `order show` leaves out `cancellable`, `discount` and `totalPrice` when AH does not return them, and `allocatedQuantity` only has a meaning for delivered orders.
+
+```
+$ appie order list --json | jq -r '.[] | [.orderId, .delivery.slot.date] | @tsv'
+1234567	2025-04-15
+1234590	2025-04-18
+```
 
 ## Commands
 
@@ -31,9 +39,11 @@ appie <resource> rm <target> <item>           Remove item from target
 
 Open browser for AH OAuth login.
 
-### `search <query>`
+### `product`
 
-Search products by name. Results sorted by price (low to high). Use product IDs with `order add` or `list add`.
+#### `product search <query>`
+
+Search products by name. Results sorted by price (low to high). Use product IDs with `order add` or `shoplist add`.
 
 ```
   -n, --limit NUM    Max results (default: 20)
@@ -41,46 +51,27 @@ Search products by name. Results sorted by price (low to high). Use product IDs 
 ```
 
 ```
-$ appie search "pindakaas"
+$ appie product search "pindakaas"
   192450  AH Biologisch pindakaas          350 g  €2.89
   371880  AH Pindakaas naturel             600 g  €3.59
   204835  Calvé Pindakaas                  650 g  €4.49
   ...
 ```
 
-### `bonus`
-
-List bonus (promotion) products. Defaults to today.
-
-```
-  -d, --date DATE    Bonus date in YYYY-MM-DD format (default: today)
-  -s, --spotlight    Show only spotlight/featured deals
-```
-
-```
-$ appie bonus
-Bonus week 21 feb - 27 feb
-
-Product                          Was    Now    Discount
-AH Verse pizza               →  4.99   3.49   30% korting
-Alle Hak 370-720ml           →  2.19   1.09   2e halve prijs
-Dove Douchegel 250ml         →  3.29   1.99   1+1 gratis
-...
-(247 products)
-```
-
 ### `receipt`
+
+#### `receipt list [-n NUM]`
 
 List recent receipts.
 
 ```
-  -n NUM    Number of recent receipts (default: 20)
+  -n, --limit NUM    Number of receipts to show (default: 20)
 ```
 
 ```
-$ appie receipt
-2025-02-21T14:30:00  TXN-ABC123   42.50
-2025-02-18T10:15:00  TXN-DEF456   87.30
+$ appie receipt list
+TXN-ABC123           2025-02-21T14:30:00  42.50
+TXN-DEF456           2025-02-18T10:15:00  87.30
 ...
 ```
 
@@ -102,26 +93,25 @@ Date:  2025-02-21T14:30:00
      PIN                             42.50
 ```
 
+#### `receipt download <transaction-id> [-o PATH]`
+
+Download a receipt as PDF.
+
+```
+  -o, --output PATH    Output file path (default: <transaction-id>.pdf)
+```
+
 ### `order`
-
-Shorthand for `order list` — shows open orders by default.
-
-```
-$ appie order
-  Order      Status     Delivery                                    Total
-  1234567  SUBMITTED  dinsdag 15 april 2025  18:00-20:00            87.30
-  1234590  SUBMITTED  vrijdag 18 april 2025  08:00-10:00            42.15
-```
 
 #### `order list [--open] [--closed] [--all] [-n NUM]`
 
 List orders. Defaults to open orders.
 
 ```
-  --open      Show open orders (default)
-  --closed    Show closed/delivered orders
-  --all       Show both open and closed
-  -n NUM      Number of orders to show (default: 25)
+      --open         Show open orders (default)
+      --closed       Show closed/delivered orders
+      --all          Show both open and closed
+  -n, --limit NUM    Number of orders to show (default: 25)
 ```
 
 ```
@@ -184,12 +174,14 @@ $ appie order remove 1234567 371880
 Removed 371880 from order 1234567
 ```
 
-### `koopjes <postcode>`
+### `koopje`
+
+#### `koopje list --postcode CODE`
 
 Show last-chance bargains (laatste kans koopjes) at the nearest AH store. These are products nearing their best-before date with markdown pricing.
 
 ```
-$ appie koopjes 3521GZ
+$ appie koopje list --postcode 3521GZ
 Vondellaan 200, Utrecht
 
   AH Krulslamelange                   100 g   1.39 → 0.83  -40%  ×1  2026-03-08
@@ -199,30 +191,31 @@ Vondellaan 200, Utrecht
   ...
 ```
 
-### `list`
+### `shoplist`
 
-Show shopping lists overview.
+#### `shoplist list`
+
+List your shopping lists.
 
 ```
-$ appie list
+$ appie shoplist list
   a1b2c3d4-e5f6-7890-abcd-ef1234567890  Boodschappen  12 items
   e5f6a7b8-c9d0-1234-5678-abcdef012345  Weekmenu       5 items
 ```
 
-#### `list show <list-id>`
+#### `shoplist show <list-id>`
 
-Show items in a list. Items are numbered for use with `list rm`.
+Show the products in a list, with their product IDs.
 
 ```
-$ appie list show a1b2c3d4-e5f6-7890-abcd-ef1234567890
-Boodschappen (12 items)
+$ appie shoplist show a1b2c3d4-e5f6-7890-abcd-ef1234567890
+Boodschappen (2 items)
 
- 1  AH Halfvolle melk       1 L    1  €1.89
- 2  AH Pindakaas naturel    600 g  2  €3.59
- 3  kaas                           1
+  12345   AH Halfvolle melk     1 L    1  €1.89
+  371880  AH Pindakaas naturel  600 g  2  €3.59
 ```
 
-#### `list add <list-id> <product> [-n quantity]`
+#### `shoplist add <list-id> <product> [-n quantity]`
 
 Add a product to a list. `<product>` can be a numeric product ID or a search term. It will overwrite any existing product quantities.
 
@@ -231,19 +224,19 @@ Add a product to a list. `<product>` can be a numeric product ID or a search ter
 ```
 
 ```
-$ appie list add a1b2c3d4-e5f6-7890-abcd-ef1234567890 371880
+$ appie shoplist add a1b2c3d4-e5f6-7890-abcd-ef1234567890 371880
 Added 1x 371880 to Boodschappen
 
-$ appie list add a1b2c3d4-e5f6-7890-abcd-ef1234567890 "pindakaas"
+$ appie shoplist add a1b2c3d4-e5f6-7890-abcd-ef1234567890 "pindakaas"
 Found: AH Pindakaas naturel
 Added 1x 371880 to Boodschappen
 ```
 
-#### `list rm <list-id> <product>`
+#### `shoplist remove <list-id> <product-id>`
 
-Remove an item by its line number from `list show` output. If there are more products, remove all of them.
+Remove a product from a list.
 
 ```
-$ appie list rm a1b2c3d4-e5f6-7890-abcd-ef1234567890 3
-Removed #3 (kaas) from Boodschappen
+$ appie shoplist remove a1b2c3d4-e5f6-7890-abcd-ef1234567890 371880
+Removed 371880 from Boodschappen
 ```

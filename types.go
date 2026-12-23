@@ -157,9 +157,9 @@ type ShoppingList struct {
 	// Name is the user-defined list name.
 	Name string `json:"name,omitempty"`
 	// ItemCount is the number of items in the list.
-	ItemCount int `json:"itemCount,omitempty"`
+	ItemCount int `json:"itemCount"`
 	// Items contains the list items (may not always be populated).
-	Items []ListItem `json:"items,omitempty"`
+	Items []ListItem `json:"items,omitzero"`
 }
 
 // ListItem represents an item in a shopping list. Items can be either
@@ -350,11 +350,11 @@ type Receipt struct {
 	// TotalAmount is the total purchase amount in EUR.
 	TotalAmount float64 `json:"totalAmount"`
 	// Items contains the purchased products (only in detailed receipt).
-	Items []ReceiptItem `json:"items,omitempty"`
+	Items []ReceiptItem `json:"items,omitzero"`
 	// Discounts contains bonus/promotion discounts applied to the receipt.
-	Discounts []ReceiptDiscount `json:"discounts,omitempty"`
+	Discounts []ReceiptDiscount `json:"discounts,omitzero"`
 	// Payments contains the payment methods used.
-	Payments []ReceiptPayment `json:"payments,omitempty"`
+	Payments []ReceiptPayment `json:"payments,omitzero"`
 }
 
 // ReceiptItem represents a single item on a receipt.

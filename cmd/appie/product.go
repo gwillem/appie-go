@@ -10,15 +10,20 @@ import (
 	appie "github.com/gwillem/appie-go"
 )
 
-type searchCommand struct {
+type productCommand struct {
+	Search productSearchCommand `command:"search" description:"Search for products"`
+}
+
+type productSearchCommand struct {
 	Args struct {
 		Query string `positional-arg-name:"query" required:"true"`
 	} `positional-args:"yes"`
 	Limit int  `short:"n" long:"limit" default:"20" description:"Max number of results"`
 	Bonus bool `long:"bonus" description:"Only show products on bonus/promotion"`
+	JSON  bool `long:"json" description:"Output JSON"`
 }
 
-func (cmd *searchCommand) Execute(args []string) error {
+func (cmd *productSearchCommand) Execute(args []string) error {
 	ctx, client, err := orderSetup()
 	if err != nil {
 		return err
@@ -32,18 +37,28 @@ func (cmd *searchCommand) Execute(args []string) error {
 	if err != nil {
 		return fmt.Errorf("search failed: %w", err)
 	}
+	sortByPrice(products)
+	if cmd.JSON {
+		return printJSON(os.Stdout, products)
+	}
 	if len(products) == 0 {
-		return fmt.Errorf("no products found for %q", cmd.Args.Query)
+		fmt.Println("No products found")
+		return nil
 	}
 
 	printProducts(products)
 	return nil
 }
 
-func printProducts(products []appie.Product) {
-	slices.SortFunc(products, func(a, b appie.Product) int {
+// sortByPrice sorts products by price, low to high.
+func sortByPrice(products []appie.Product) {
+	slices.SortStableFunc(products, func(a, b appie.Product) int {
 		return cmp.Compare(a.Price.Now, b.Price.Now)
 	})
+}
+
+func printProducts(products []appie.Product) {
+	sortByPrice(products)
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, p := range products {
 		bonus := ""

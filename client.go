@@ -47,7 +47,6 @@ type Client struct {
 	site          string // set by WithSite and saved in the config file; empty means no site was chosen (nl)
 
 	mu           sync.RWMutex
-	refreshMu    sync.Mutex
 	accessToken  string
 	refreshToken string
 	memberID     string
@@ -58,6 +57,9 @@ type Client struct {
 	configPath  string
 	openBrowser func(string) // overridable for testing; nil uses default
 	logger      *log.Logger
+
+	refreshMu   sync.Mutex    // guards refreshDone
+	refreshDone chan struct{} // closed when the running token refresh ends; nil if none is running
 }
 
 // Option configures the client. Use With* functions to create options.
@@ -255,6 +257,9 @@ func (c *Client) setHeaders(req *http.Request) {
 	c.mu.RUnlock()
 }
 
+// refreshTimeout bounds a token refresh, which outlives the request that started it.
+const refreshTimeout = 30 * time.Second
+
 // ensureFreshToken refreshes the access token if it has expired and a refresh token is available.
 // Auth endpoints are excluded to avoid infinite loops.
 func (c *Client) ensureFreshToken(ctx context.Context, path string) {
@@ -263,30 +268,46 @@ func (c *Client) ensureFreshToken(ctx context.Context, path string) {
 		return
 	}
 
-	c.mu.RLock()
-	expired := !c.expiresAt.IsZero() && time.Now().After(c.expiresAt)
-	hasRefresh := c.refreshToken != ""
-	c.mu.RUnlock()
+	c.refreshMu.Lock()
+	if c.refreshDone == nil {
+		if !c.needsRefresh() {
+			c.refreshMu.Unlock()
+			return
+		}
+		c.refreshDone = make(chan struct{})
+		// Concurrent requests share this refresh, so it must not end with the
+		// context of the request that happened to start it.
+		go c.runRefresh(context.WithoutCancel(ctx), c.refreshDone)
+	}
+	done := c.refreshDone
+	c.refreshMu.Unlock()
 
-	if !expired || !hasRefresh {
-		return
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (c *Client) needsRefresh() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.refreshToken != "" && !c.expiresAt.IsZero() && time.Now().After(c.expiresAt)
+}
+
+// runRefresh refreshes the token and closes done. The refresh is best-effort: if
+// it fails, requests proceed with the expired token and the API returns an
+// appropriate error.
+func (c *Client) runRefresh(ctx context.Context, done chan struct{}) {
+	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	defer cancel()
+	if err := c.refreshAccessToken(ctx); err == nil {
+		_ = c.saveConfig()
 	}
 
 	c.refreshMu.Lock()
-	defer c.refreshMu.Unlock()
-
-	c.mu.RLock()
-	stillExpired := !c.expiresAt.IsZero() && time.Now().After(c.expiresAt)
-	c.mu.RUnlock()
-	if !stillExpired {
-		return
-	}
-
-	// Best-effort refresh; if it fails, the original request will proceed
-	// with the expired token and the API will return an appropriate error.
-	if err := c.doRefreshAccessToken(ctx); err == nil {
-		_ = c.saveConfig()
-	}
+	c.refreshDone = nil
+	c.refreshMu.Unlock()
+	close(done)
 }
 
 // DoRequest performs an HTTP request and decodes the response.

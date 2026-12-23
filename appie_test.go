@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -317,6 +318,81 @@ func TestConcurrentRefreshUsesRotatedTokenOnce(t *testing.T) {
 	}
 	if client.accessToken != "access-v2" {
 		t.Errorf("expected access token access-v2, got %q", client.accessToken)
+	}
+}
+
+// expiredClient returns a client with an expired token whose refresh requests are
+// handled by refresh; every other request succeeds.
+func expiredClient(t *testing.T, refresh http.HandlerFunc) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mobile-auth/v1/auth/token/refresh" {
+			refresh(w, r)
+			return
+		}
+		if _, err := w.Write([]byte(`{}`)); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	client := New(WithBaseURL(srv.URL), WithTokens("expired-access", "refresh-v1"))
+	client.expiresAt = time.Now().Add(-time.Hour)
+	return client
+}
+
+func TestRefreshWaitHonorsContext(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	client := expiredClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+
+	first := make(chan error, 1)
+	go func() { first <- client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil) }()
+	<-started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	second := make(chan error, 1)
+	go func() { second <- client.DoRequest(ctx, http.MethodGet, "/test", nil, nil) }()
+
+	select {
+	case err := <-second:
+		if err == nil {
+			t.Error("want deadline error while the refresh is stalled")
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("request ignored its deadline while waiting for the refresh")
+	}
+	close(release)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+}
+
+func TestFailedRefreshIsShared(t *testing.T) {
+	var refreshes atomic.Int32
+	client := expiredClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		refreshes.Add(1)
+		time.Sleep(200 * time.Millisecond) // let the other requests start waiting
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	})
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := refreshes.Load(); got != 1 {
+		t.Errorf("got %d refresh attempts, want 1 shared attempt", got)
 	}
 }
 

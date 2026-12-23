@@ -383,13 +383,11 @@ func TestFailedRefreshIsShared(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if err := client.DoRequest(context.Background(), http.MethodGet, "/test", nil, nil); err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := refreshes.Load(); got != 1 {
@@ -442,15 +440,13 @@ func TestRefreshAcrossProcesses(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestRefreshHelperProcess$")
 			cmd.Env = append(os.Environ(), "APPIE_TEST_REFRESH_URL="+srv.URL, "APPIE_TEST_REFRESH_CONFIG="+path)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Errorf("helper process: %v\n%s", err, out)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 

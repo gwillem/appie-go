@@ -15,7 +15,7 @@ type config struct {
 	AccessToken  string    `json:"access_token"`
 	RefreshToken string    `json:"refresh_token"`
 	MemberID     string    `json:"member_id,omitempty"`
-	ExpiresAt    time.Time `json:"expires_at,omitempty"`
+	ExpiresAt    time.Time `json:"expires_at"`
 	Site         string    `json:"site,omitempty"` // "nl" or "be", from WithSite
 }
 
@@ -111,7 +111,7 @@ type Order struct {
 	// TotalDiscount is the total bonus discount in EUR.
 	TotalDiscount float64 `json:"totalDiscount,omitempty"`
 	// LastUpdated is when the order was last modified.
-	LastUpdated time.Time `json:"lastUpdated,omitempty"`
+	LastUpdated time.Time `json:"lastUpdated"`
 }
 
 // Subtotal returns the sum of undiscounted line prices (priceBeforeBonus * qty).
@@ -189,7 +189,7 @@ type Member struct {
 	Gender          string   `json:"gender,omitempty"`      // "MALE", "FEMALE", or empty
 	DateOfBirth     string   `json:"dateOfBirth,omitempty"` // Format: "YYYY-MM-DD"
 	PhoneNumber     string   `json:"phoneNumber,omitempty"` // Dutch format with country code
-	Address         Address  `json:"address,omitempty"`
+	Address         Address  `json:"address"`
 	BonusCardNumber string   `json:"bonusCardNumber,omitempty"` // 13-digit card number
 	GallCardNumber  string   `json:"gallCardNumber,omitempty"`  // Gall & Gall card
 	Audiences       []string `json:"audiences,omitempty"`       // Customer segments

@@ -277,7 +277,9 @@ func (c *Client) RemoveFromFavoriteList(ctx context.Context, listID string, prod
 	return nil
 }
 
-// ClearShoppingList removes all items from the shopping list.
+// ClearShoppingList removes all product items from the first favorite list returned
+// by GetShoppingLists. Free-text items (without ProductID) are kept. It does not touch
+// the main shopping list that AddToShoppingList writes to.
 func (c *Client) ClearShoppingList(ctx context.Context) error {
 	list, err := c.getShoppingList(ctx)
 	if err != nil {
@@ -298,9 +300,10 @@ func (c *Client) ClearShoppingList(ctx context.Context) error {
 	return c.RemoveFromFavoriteList(ctx, list.ID, productIDs)
 }
 
-// ShoppingListToOrder adds all product items from the first favorite list to the order.
-// Free-text items (without ProductID) are skipped. This is useful for quickly
-// converting your shopping list into an order.
+// ShoppingListToOrder passes all product items from the first favorite list returned by
+// GetShoppingLists to AddToOrder. Free-text items (without ProductID) are skipped. It does
+// not read the main shopping list that AddToShoppingList writes to. For products already
+// in the order, the list quantity replaces the order quantity.
 func (c *Client) ShoppingListToOrder(ctx context.Context) error {
 	list, err := c.getShoppingList(ctx)
 	if err != nil {

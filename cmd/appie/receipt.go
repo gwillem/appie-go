@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
 	appie "github.com/gwillem/appie-go"
+	"github.com/mattn/go-isatty"
 )
 
 // trimMillis strips sub-second precision from a timestamp string (e.g. ".000" in "T14:30:00.000").
@@ -22,6 +25,7 @@ type receiptCommand struct {
 	List     receiptListCommand     `command:"list" description:"List recent receipts"`
 	Show     receiptShowCommand     `command:"show" description:"Show items for a receipt"`
 	Download receiptDownloadCommand `command:"download" description:"Download a receipt as PDF"`
+	Delete   receiptDeleteCommand   `command:"delete" description:"Delete a receipt"`
 }
 
 // list subcommand
@@ -134,6 +138,71 @@ func (cmd *receiptDownloadCommand) Execute(args []string) error {
 	}
 	fmt.Printf("Saved %s (%d bytes)\n", out, len(data))
 	return nil
+}
+
+// delete subcommand
+
+type receiptDeleteCommand struct {
+	Yes  bool `short:"y" long:"yes" description:"Do not ask for confirmation"`
+	Args struct {
+		TransactionID string `positional-arg-name:"transaction-id" required:"true"`
+	} `positional-args:"yes"`
+}
+
+func (cmd *receiptDeleteCommand) Execute(args []string) error {
+	ctx, client, err := orderSetup()
+	if err != nil {
+		return err
+	}
+	return deleteReceipt(ctx, client, cmd.Args.TransactionID, cmd.Yes, isatty.IsTerminal(os.Stdin.Fd()), os.Stdin, os.Stderr)
+}
+
+func deleteReceipt(ctx context.Context, client *appie.Client, id string, yes, terminal bool, stdin io.Reader, stderr io.Writer) error {
+	r, err := findReceipt(ctx, client, id)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		if !terminal {
+			return errors.New("cannot ask for confirmation without a terminal, use --yes to delete")
+		}
+		fmt.Fprintf(stderr, "Delete receipt %s (%s, %.2f)? This cannot be undone. [y/N] ", id, trimMillis(r.Date), r.TotalAmount) //nolint:errcheck
+		answer, err := readLine(ctx, stdin)
+		if err != nil {
+			return err
+		}
+		if answer = strings.ToLower(answer); answer != "y" && answer != "yes" {
+			return errors.New("receipt not deleted")
+		}
+	}
+	if err := client.DeleteReceipts(ctx, id); err != nil {
+		return err
+	}
+	fmt.Printf("Deleted receipt %s\n", id)
+	return nil
+}
+
+// readLine reads one line, or stops when ctx is cancelled: Ctrl-C does not
+// interrupt the read itself. The end of the input counts as an empty line.
+func readLine(ctx context.Context, r io.Reader) (string, error) {
+	type result struct {
+		line string
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		line, err := bufio.NewReader(r).ReadString('\n')
+		ch <- result{strings.TrimSpace(line), err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case res := <-ch:
+		if res.err != nil && !errors.Is(res.err, io.EOF) {
+			return "", res.err
+		}
+		return res.line, nil
+	}
 }
 
 func showReceipt(ctx context.Context, client *appie.Client, id string, asJSON bool) error {

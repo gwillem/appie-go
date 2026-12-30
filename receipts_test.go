@@ -481,3 +481,42 @@ func TestReceiptJSONKeepsEmptySlices(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteReceipts(t *testing.T) {
+	for _, tc := range []struct {
+		name, data, wantErr string
+	}{
+		{"success", `{"posReceiptsDelete":{"status":"SUCCESS","errorMessage":null}}`, ""},
+		{"failed", `{"posReceiptsDelete":{"status":"FAILED","errorMessage":"no such receipt"}}`, "no such receipt"},
+		{"null result", `{"posReceiptsDelete":null}`, "delete receipts failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				req, _ := readGraphQLRequest(t, r)
+				if !strings.Contains(req.Query, "posReceiptsDelete(ids: $ids)") {
+					t.Errorf("unexpected query: %s", req.Query)
+				}
+				if got := fmt.Sprint(req.Variables["ids"]); got != "[a b]" {
+					t.Errorf("got ids %s, want [a b]", got)
+				}
+				io.WriteString(w, `{"data":`+tc.data+`}`) //nolint:errcheck
+			}))
+			defer srv.Close()
+
+			err := New(WithBaseURL(srv.URL)).DeleteReceipts(t.Context(), "a", "b")
+			if tc.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Errorf("got %v, want an error with %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestDeleteReceiptsWithoutIDs(t *testing.T) {
+	var requests int
+	if err := receiptServer(t, 0, false, &requests).DeleteReceipts(t.Context()); err != nil || requests != 0 {
+		t.Errorf("got error %v and %d requests, want none", err, requests)
+	}
+}

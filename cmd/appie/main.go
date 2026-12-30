@@ -22,7 +22,7 @@ var globalOpts struct {
 
 	Login    loginCommand        `command:"login" description:"Login to Albert Heijn"`
 	Product  productCommand      `command:"product" description:"Search for products"`
-	Receipt  receiptCommand      `command:"receipt" description:"Show and download receipts"`
+	Receipt  receiptCommand      `command:"receipt" description:"Show, download and delete receipts"`
 	Order    orderCommand        `command:"order" description:"Show and change orders"`
 	Shoplist shoppingListCommand `command:"shoplist" description:"Show and change shopping lists"`
 	Koopje   koopjeCommand       `command:"koopje" description:"Show last-chance bargains at a store"`

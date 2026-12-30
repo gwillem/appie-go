@@ -103,6 +103,20 @@ Download a receipt as PDF.
   -o, --output PATH    Output file path (default: <transaction-id>.pdf)
 ```
 
+#### `receipt delete <transaction-id> [-y]`
+
+Delete a receipt. This cannot be undone, so it asks for confirmation first. Without a terminal, `--yes` is required.
+
+```
+  -y, --yes    Do not ask for confirmation
+```
+
+```
+$ appie receipt delete TXN-ABC123
+Delete receipt TXN-ABC123 (2025-02-21T14:30:00, 42.50)? This cannot be undone. [y/N] y
+Deleted receipt TXN-ABC123
+```
+
 ### `order`
 
 #### `order list [--status open|closed] [--all] [-n NUM]`

@@ -56,6 +56,13 @@ const fetchPosReceiptDetailsQuery = `query FetchReceipt($id: String!) {
 	}
 }`
 
+const deletePosReceiptsMutation = `mutation DeletePosReceipts($ids: [String!]!) {
+	posReceiptsDelete(ids: $ids) {
+		status
+		errorMessage
+	}
+}`
+
 type posReceiptsResponse struct {
 	PosReceiptsPage struct {
 		PosReceipts []struct {
@@ -239,6 +246,28 @@ func (c *Client) GetReceiptPDF(ctx context.Context, id string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// DeleteReceipts deletes in-store receipts by ID. This cannot be undone.
+// AH also reports success for IDs that do not exist.
+func (c *Client) DeleteReceipts(ctx context.Context, ids ...string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	var resp struct {
+		PosReceiptsDelete struct {
+			Status       string `json:"status"`
+			ErrorMessage string `json:"errorMessage"`
+		} `json:"posReceiptsDelete"`
+	}
+	if err := c.DoGraphQL(ctx, deletePosReceiptsMutation, map[string]any{"ids": ids}, &resp); err != nil {
+		return fmt.Errorf("delete receipts failed: %w", err)
+	}
+	if r := resp.PosReceiptsDelete; r.Status != "SUCCESS" {
+		return fmt.Errorf("delete receipts failed: status %q: %s", r.Status, r.ErrorMessage)
+	}
+	return nil
 }
 
 // ConvertPOSIDs maps POS-receipt productIds (the integer found on

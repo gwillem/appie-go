@@ -46,6 +46,7 @@ Base URL: `https://api.ah.nl`
 | | Recommended recipes (GraphQL) | |
 | **Receipts** | Get all receipts | ✅ |
 | | Get receipt by ID | ✅ |
+| | Delete receipts (GraphQL `posReceiptsDelete`) | ✅ |
 | **Config** | Feature flags | ✅ |
 | | Version check | |
 

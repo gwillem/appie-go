@@ -135,6 +135,7 @@ appie koopje list --postcode 3521GZ   # by postal code
 appie receipt list                     # list recent receipts
 appie receipt show <transaction-id>    # show items, discounts, payment
 appie receipt download <transaction-id> # save as PDF
+appie receipt delete <transaction-id>  # delete, after confirmation
 
 # Orders
 appie order list                       # list open orders
